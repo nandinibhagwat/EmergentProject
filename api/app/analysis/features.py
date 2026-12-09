@@ -412,6 +412,12 @@ def assign_findings(graph: FeatureGraph, findings: list, repo: Repo) -> None:
         if not f.file:
             continue
         owners = graph.file_owner.get(f.file, [])
+        own_folder = feature_key_for_path(f.file.rsplit("/", 1)[0]) if "/" in f.file else None
+        if own_folder in graph.features and own_folder != "home":
+            # A file inside a feature's own folder (app/auth/jwt.py) belongs to that feature,
+            # even when another feature imports it.
+            f.feature = own_folder
+            continue
         if not owners and f.file.endswith(".sql"):
             # A database rule about one table belongs to the features using that table.
             m = re.search(r"\b(?:Table|on)\s+(?:public\.)?(\w+)", f.title)

@@ -79,6 +79,7 @@ def test_scan_lifecycle_and_diff(signed_up):
     assert "## Can I ship this?" in md.text and "**Not yet.**" in md.text
     assert "Why it matters" in md.text and "```" in md.text
     assert FAKE_STRIPE not in md.text
+    assert "Decided by:" in md.text
 
 
 def test_scans_are_isolated_between_teams(signed_up):

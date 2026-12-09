@@ -91,6 +91,16 @@ export default function Overview({ report: r }: { report: Report }) {
 
   return (
     <>
+      {r.engine && (
+        <div className="engines small">
+          <span className="muted">Decided by:</span>
+          {([["secret", "Secret detection"], ["impact", "What breaks together"], ["importance", "Feature importance"]] as const).map(([k, label]) => (
+            <span key={k} className={`tag ${r.engine![k] === "model" ? "owasp" : ""}`}>
+              {label}: {r.engine![k] === "model" ? "trained AI model" : "fallback rules"}
+            </span>
+          ))}
+        </div>
+      )}
       <section className={`card ship ship-${answer.tone}`}>
         <h2>Can I ship this?</h2>
         <p className="ship-answer">
@@ -124,16 +134,6 @@ export default function Overview({ report: r }: { report: Report }) {
         )}
       </section>
 
-      {r.engine && (
-        <div className="engines small">
-          <span className="muted">How this was decided:</span>
-          {([["secret", "Secret detection"], ["impact", "What breaks together"], ["importance", "Feature importance"]] as const).map(([k, label]) => (
-            <span key={k} className={`tag ${r.engine![k] === "model" ? "owasp" : ""}`}>
-              {label}: {r.engine![k] === "model" ? "trained AI model" : "fallback rules"}
-            </span>
-          ))}
-        </div>
-      )}
 
       <div className="viz-grid">
         <section className="card">
@@ -143,7 +143,7 @@ export default function Overview({ report: r }: { report: Report }) {
         </section>
         <section className="card">
           <h2>Security by area</h2>
-          <p className="muted small">Each area is scored out of 100 on its own. A low bar shows where the risk sits.</p>
+          <p className="muted small">{r.scores.security_note ?? "Each area is scored out of 100 on its own. A low bar shows where the risk sits."}</p>
           <MeterList
             rows={Object.entries(parts).map(([label, v]) => ({
               label,

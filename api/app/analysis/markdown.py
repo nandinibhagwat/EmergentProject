@@ -45,6 +45,21 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
         for reason in verdict.get("reasons", []):
             w(f"- {reason}")
     w("")
+    engine = report.get("engine")
+    if engine:
+        names = {
+            "secret": "secret detection",
+            "impact": "what breaks together",
+            "importance": "feature importance",
+        }
+        w(
+            "Decided by: "
+            + " · ".join(
+                f"{label}: **{'trained AI model' if engine.get(k) == 'model' else 'fallback rules'}**"
+                for k, label in names.items()
+            )
+        )
+        w("")
 
     w("## Scores")
     w("| Area | Score | Grade | |")
@@ -62,6 +77,9 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
         for group, v in parts.items():
             w(f"| {group} | {round(v['score'])} | {v['count']} |")
         w("")
+        if s.get("security_note"):
+            w(s["security_note"])
+            w("")
 
     w("### Issues by severity")
     w(" · ".join(f"{sev}: **{s['counts'].get(sev, 0)}**" for sev in SEVERITIES))

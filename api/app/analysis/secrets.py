@@ -71,7 +71,7 @@ KNOWN_KEYS: list[tuple[str, str, re.Pattern, str]] = [
         "db-url-password",
         "Database URL with password",
         re.compile(
-            r"(?P<s>\b(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqp)://[^\s:/'\"@]+:[^\s'\"@]{3,}@[^\s'\"]+)"
+            r"(?P<s>\b(postgres(ql)?|mysql|mongodb(\+srv)?|rediss?|amqp)(\+\w+)?://[^\s:/'\"@]*:[^\s'\"@]{3,}@[^\s'\"]+)"
         ),
         "critical",
     ),
@@ -121,6 +121,21 @@ def _is_supabase_service_role(token: str) -> bool:
         return json.loads(base64.urlsafe_b64decode(payload)).get("role") == "service_role"
     except (ValueError, IndexError):
         return False
+
+
+LOCAL_DB_HOST = re.compile(
+    r"@\[?(localhost|127\.0\.0\.1|0\.0\.0\.0|::1|host\.docker\.internal|"
+    r"(db|database|postgres|postgresql|mysql|mariadb|mongo|mongodb|redis|rabbitmq|amqp))\]?(:\d+)?(/|$)",
+    re.I,
+)
+
+
+def _is_local_db_url(value: str) -> bool:
+    """A connection string to this machine or a docker-compose / CI service container.
+
+    Its password only opens a throwaway database that does not exist outside the
+    developer's laptop or the CI runner, so it is not a leaked production credential."""
+    return bool(LOCAL_DB_HOST.search("@" + value.rsplit("@", 1)[-1]))
 
 
 def _is_test_path(path: str) -> bool:
@@ -233,6 +248,27 @@ def scan_secrets(repo: Repo, scorer: SecretScorer = heuristic_score) -> list[Fin
                 if KNOWN_PLACEHOLDER.search(value):
                     continue
                 sev = "medium" if test_path and severity in ("critical", "high") else severity
+                if rule_id == "db-url-password" and _is_local_db_url(value):
+                    add(
+                        Finding(
+                            "secret-db-url-local",
+                            "security",
+                            "low",
+                            "Local test database password in code",
+                            "A database password is written into the code, but the address points at "
+                            "this machine or a CI/docker service container, so it only opens a "
+                            "throwaway database.",
+                            "Fine for local development and CI. Make sure production reads its "
+                            "DATABASE_URL from an environment variable and never reuses this password.",
+                            file=path,
+                            line=line_of(text, m.start()),
+                            evidence=redact(value),
+                            cwe="CWE-798",
+                            confidence=0.9,
+                        ),
+                        value,
+                    )
+                    continue
                 where = (
                     "browser code, so every visitor can read it" if client else "the source code"
                 )

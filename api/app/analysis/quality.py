@@ -8,6 +8,27 @@ from app.analysis.repo import CODE_EXTENSIONS, Repo
 
 BRANCH_JS = re.compile(r"\b(if|for|while|case|catch)\b|&&|\|\||\?(?!\.)")
 JS_FUNC = re.compile(r"(function\s+\w+\s*\(|=>\s*\{|^\s*(async\s+)?\w+\s*\([^)]*\)\s*\{)", re.M)
+JS_KEYWORDS = {"if", "for", "while", "switch", "catch", "with", "return", "function"}
+JS_ARROW_NAME = re.compile(
+    r"(?:\b(?:const|let|var)\s+|^\s*|[,{]\s*)([A-Za-z_$][\w$]*)\s*[:=]\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{$"
+)
+
+
+def _js_func_name(text: str, m: re.Match) -> str | None:
+    """The name a JS function was declared with, or None for control-flow blocks."""
+    head = m.group(0)
+    named = re.match(r"function\s+([A-Za-z_$][\w$]*)", head)
+    if named:
+        return named.group(1)
+    if head.startswith("=>"):
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        arrow = JS_ARROW_NAME.search(text[line_start : m.end()])
+        return arrow.group(1) if arrow else "anonymous function"
+    method = re.match(r"\s*(?:async\s+)?([A-Za-z_$][\w$]*)", head)
+    name = method.group(1) if method else None
+    return None if name in JS_KEYWORDS else name
+
+
 EMPTY_CATCH = re.compile(r"catch\s*(\(\s*\w*\s*\))?\s*\{\s*\}|except[^:\n]*:\s*\n\s*pass\b")
 TODO = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
 CONSOLE = re.compile(r"\bconsole\.(log|debug)\(")
@@ -64,6 +85,9 @@ def analyse_quality(repo: Repo) -> tuple[list[Finding], dict]:
             complex_funcs += [(path, n, ln, c) for n, ln, c in _py_complexity(text) if c > 15]
         else:
             for m in JS_FUNC.finditer(text):
+                name = _js_func_name(text, m)
+                if name is None:
+                    continue
                 body = text[m.end() : m.end() + 3000]
                 depth, end = 1, len(body)
                 for i, ch in enumerate(body):
@@ -73,7 +97,7 @@ def analyse_quality(repo: Repo) -> tuple[list[Finding], dict]:
                         break
                 c = 1 + len(BRANCH_JS.findall(body[:end]))
                 if c > 20:
-                    complex_funcs.append((path, "function", text.count("\n", 0, m.start()) + 1, c))
+                    complex_funcs.append((path, name, text.count("\n", 0, m.start()) + 1, c))
         empty_catches += len(EMPTY_CATCH.findall(text))
         todos += len(TODO.findall(text))
         console_logs += len(CONSOLE.findall(text))

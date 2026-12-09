@@ -192,6 +192,79 @@ def test_generated_playwright_suite(leaky):
     assert "/checkout" in suite
 
 
+def test_playwright_suite_has_no_duplicate_tests():
+    report = {
+        "features": [
+            {
+                "name": "Home",
+                "importance": 28,
+                "routes": ["GET /", "ANY /", "GET /api/x", "GET /api/x"],
+            }
+        ]
+    }
+    suite = playwright_suite(report, None)
+    assert suite.count('test("page / loads"') == 1
+    assert suite.count('test("GET /api/x does not crash"') == 1
+
+
+def test_local_test_database_password_is_low_not_critical():
+    ci = (
+        "jobs:\n  test:\n    env:\n"
+        "      DATABASE_URL: postgresql+psycopg://app_owner:Sh1pTest99@localhost:5432/app_test\n"
+        "      CACHE_URL: redis://:Sh1pTest99@redis:6379\n"
+    )
+    prod = 'DB = "postgres://admin:Wint3rProd2024@ep-cool-123.neon.tech/main"\n'
+    report = build_report(Repo.from_dict({".github/workflows/ci.yml": ci, "server/db.py": prod}))
+    by_file = {}
+    for f in report["findings"]:
+        if f["rule_id"].startswith("secret-db-url"):
+            by_file.setdefault(f["file"], []).append(f)
+    assert {f["severity"] for f in by_file[".github/workflows/ci.yml"]} == {"low"}
+    assert by_file["server/db.py"][0]["severity"] == "critical"
+
+
+def test_site_pulse_review_fixes():
+    files = {
+        "backend/server.js": (
+            "function validateRequest(req) {\n" + "  if (a) { b(); }\n" * 25 + "}\n"
+            "app.post('/api/v1/crawls', async (req, res) => {\n"
+            "  await pool.query(`INSERT INTO crawls (${columns.join(',')}) VALUES ($1, $2)`, v);\n"
+            "});\n"
+        ),
+        "app/auth/jwt_handler.py": 'SECRET_KEY = "kq83jfa9xz2mvnq"\n',
+        "app/auth/routes.py": (
+            "from fastapi import APIRouter\nrouter = APIRouter()\n"
+            "@router.post('/auth/login')\ndef login(): pass\n"
+        ),
+    }
+    report = build_report(Repo.from_dict(files))
+    by_rule = {f["rule_id"]: f for f in report["findings"]}
+    assert by_rule["complex-function"]["title"].startswith("Complex function `validateRequest`")
+    assert "sql-injection-concat" not in by_rule
+    assert by_rule["sql-identifier-interpolation"]["severity"] == "medium"
+    jwt = next(f for f in report["findings"] if f["file"] == "app/auth/jwt_handler.py")
+    if any(ft["key"] == "auth" for ft in report["features"]):
+        assert jwt["feature"] == "auth"
+    assert "starts at 100" in report["scores"]["security_note"]
+    check = next(c for c in report["checks"] if c["key"] == "no_secrets")
+    assert "1 serious secret found" in check["detail"]
+
+
+def test_subfolder_of_a_github_archive_is_scanned_alone():
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, body in {
+            "o-r-abc123/.github/workflows/ci.yml": "x: postgres://u:pw1234@db.prod.example.net/x\n",
+            "o-r-abc123/examples/shop/server.js": "app.get('/api/items', h)\n",
+        }.items():
+            data = body.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    repo = Repo.from_tarball(buf.getvalue(), subpath="examples/shop")
+    assert list(repo.files) == ["server.js"]
+
+
 def test_trained_models_are_loaded_from_json(tmp_path, monkeypatch):
     from app.analysis import impact, importance, secrets
 

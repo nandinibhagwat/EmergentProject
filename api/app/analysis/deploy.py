@@ -3,6 +3,7 @@
 import json
 import re
 
+from app.analysis.explain import family
 from app.analysis.model import CheckResult, Finding, Route
 from app.analysis.repo import Repo
 
@@ -112,7 +113,9 @@ def run_checks(repo: Repo, findings: list[Finding], routes: list[Route]) -> list
     secret_hits = [
         f
         for f in findings
-        if f.rule_id.startswith("secret-") and f.severity in ("critical", "high")
+        if family(f.rule_id, f.category)[0] == "Secrets"
+        and f.rule_id != "env-file-committed"  # checked on its own above
+        and f.severity in ("critical", "high")
     ]
     add(
         "no_secrets",
@@ -121,7 +124,8 @@ def run_checks(repo: Repo, findings: list[Finding], routes: list[Route]) -> list
         10,
         "No secrets found in code."
         if not secret_hits
-        else f"{len(secret_hits)} secrets found in code.",
+        else f"{len(secret_hits)} serious secret{'s' if len(secret_hits) != 1 else ''} found in code "
+        "(see Secrets in All findings).",
     )
 
     add(

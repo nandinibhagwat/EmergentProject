@@ -311,7 +311,7 @@ table.clickable tbody tr:hover { background: var(--canvas); }
 .fact-num { font-family: var(--display); font-size: 1.8rem; font-weight: 600; letter-spacing: -0.03em; }
 .trend .tip { position: absolute; top: 0; background: rgba(255, 255, 255, 0.96); border: 1px solid var(--line-soft); border-radius: 12px; padding: 0.55rem 0.75rem; font-size: 0.8rem; pointer-events: none; white-space: nowrap; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12); }
 .trend .tip div { display: flex; align-items: center; gap: 0.4rem; }
-.engines { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: -0.4rem 0 1.25rem; }
+.engines { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0 0 1rem; }
 .print-only { display: none; }
 
 /* ======================= landing ======================= */

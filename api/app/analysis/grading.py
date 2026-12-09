@@ -34,6 +34,33 @@ def security_score(findings: list[Finding], exposure: dict[int, float] | None = 
     return round(score, 1)
 
 
+def security_note(findings: list[Finding], score: float) -> str:
+    """Plain words for how the overall security score relates to the per-area scores."""
+    sec = [f for f in findings if f.category == "security"]
+    if not sec:
+        return "No security issues found."
+    penalty = round(sum(SEVERITY_WEIGHT[f.severity] * f.confidence for f in sec))
+    parts = [
+        "Security starts at 100, and every issue in every area takes points off that one total "
+        "(critical 40, high 20, medium 8, low 2, scaled by how sure the check is). "
+        "Each area score counts only its own issues, so the areas can look better than the total."
+    ]
+    if penalty >= 100:
+        parts.append(
+            f"Here the {len(sec)} security issues take off about {penalty} points, so it bottoms out at 0."
+        )
+    else:
+        parts.append(f"Here the {len(sec)} security issues take off about {penalty} points.")
+    if (
+        any(f.rule_id.startswith("secret-") and f.severity == "critical" for f in sec)
+        and score <= 40
+    ):
+        parts.append("A leaked secret also caps it at 40 until the secret is removed.")
+    elif any(f.severity == "critical" and f.confidence >= 0.7 for f in sec) and score <= 59:
+        parts.append("A confirmed critical issue also caps it at 59.")
+    return " ".join(parts)
+
+
 def quality_score(
     findings: list[Finding], metrics: dict, smoke_pass_rate: float | None = None
 ) -> tuple[float, dict]:

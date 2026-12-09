@@ -135,6 +135,7 @@ def build_report(
             "count": len(own),
         }
     scores["security_parts"] = security_parts
+    scores["security_note"] = grading.security_note(static.findings, scores["security"])
     priorities = prioritise(static.findings, {k: v.score for k, v in importance.items()})
     order = {"fix_now": 0, "fix_soon": 1, "safe_to_skip": 2}
     priorities.sort(

@@ -53,6 +53,7 @@ FAMILIES: list[tuple[tuple[str, ...], str, str, str, str]] = [
     (
         (
             "sql-injection",
+            "sql-identifier",
             "py-sql",
             "nosql-injection",
             "command-injection",

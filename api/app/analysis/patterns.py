@@ -291,6 +291,26 @@ def _is_test(path: str) -> bool:
     return any(s in p for s in ("test", "spec", "__mocks__", "fixtures", "e2e/"))
 
 
+SQL_PLACEHOLDER = re.compile(r"(\$\d+|\?|%s|%\(\w+\)s|(?<![:\w]):[a-z_]\w*)")
+IDENTIFIER_SLOT = re.compile(
+    r"(?i)\$\{\s*[\w.]*(column|col|field|table|order|sort|key|name)s?\b[\w.]*(\.join\([^)]*\))?\s*\}"
+)
+TEMPLATE_SLOT = re.compile(r"\$\{[^}]*\}")
+
+
+def _sql_only_interpolates_identifiers(text: str, start: int) -> bool:
+    """A template whose values all go through placeholders and whose only ${...} slots
+    are column or table names: not value injection, but the names must be allow-listed."""
+    end = text.find("`", text.find("`", start) + 1)
+    sql = text[start : end if end > 0 else start + 600]
+    slots = TEMPLATE_SLOT.findall(sql)
+    return (
+        bool(slots)
+        and bool(SQL_PLACEHOLDER.search(sql))
+        and all(IDENTIFIER_SLOT.fullmatch(slot) for slot in slots)
+    )
+
+
 def scan_patterns(repo: Repo) -> list[Finding]:
     findings: list[Finding] = []
     for path, text in repo.files.items():
@@ -307,6 +327,28 @@ def scan_patterns(repo: Repo) -> list[Finding]:
                 evidence = text.splitlines()[line - 1].strip()[:160]
                 if "secret" in rule.id:
                     evidence = QUOTED.sub(lambda q: q.group(1) + "…" + q.group(1), evidence)
+                if rule.id == "sql-injection-concat" and _sql_only_interpolates_identifiers(
+                    text, m.start()
+                ):
+                    findings.append(
+                        Finding(
+                            "sql-identifier-interpolation",
+                            "security",
+                            "medium",
+                            "SQL column or table names built from a variable",
+                            "Values go through placeholders, but column or table names are joined "
+                            "into the SQL. If those names can come from a request, input can still "
+                            "change the query.",
+                            "Check the names against a fixed allow-list of columns before building "
+                            "the query.",
+                            file=path,
+                            line=line,
+                            evidence=evidence,
+                            cwe="CWE-89",
+                            confidence=0.6,
+                        )
+                    )
+                    continue
                 findings.append(
                     Finding(
                         rule.id,

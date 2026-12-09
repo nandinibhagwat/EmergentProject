@@ -107,6 +107,7 @@ export type Report = {
     counts: Record<Severity, number>;
     security_parts?: Record<string, { score: number; count: number }>;
     security_after_top3?: number;
+    security_note?: string;
   };
   findings: Finding[];
   features: Feature[];

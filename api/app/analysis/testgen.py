@@ -27,7 +27,12 @@ def playwright_suite(report: dict, base_url: str | None) -> str:
             method, _, path = label.partition(" ")
             if re.search(r"[:{\[<*]", path):
                 continue  # needs real ids; add those cases by hand
-            (apis if path.startswith("/api") else pages).append((method, path))
+            route = (method, path)
+            if path.startswith("/api"):
+                if route not in apis:
+                    apis.append(route)
+            elif path not in [p for _, p in pages]:
+                pages.append(route)  # one visit per page: Playwright rejects duplicate test titles
         if not pages and not apis:
             continue
         lines.append(
