@@ -48,3 +48,17 @@ def test_render_hostnames_are_trusted_automatically(monkeypatch):
     assert (
         Settings(public_base_url="https://ship.example.com").base_url == "https://ship.example.com"
     )
+
+
+def test_pasted_database_urls_are_cleaned():
+    from app.config import Settings
+
+    for raw in (
+        "  postgresql://u:p@h/db?sslmode=require \n",
+        "psql 'postgresql://u:p@h/db?sslmode=require'",
+        '"postgres://u:p@h/db?sslmode=require"',
+    ):
+        assert (
+            Settings(database_url=raw).database_url
+            == "postgresql+psycopg://u:p@h/db?sslmode=require"
+        )

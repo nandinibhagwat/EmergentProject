@@ -42,6 +42,12 @@ class Settings(BaseSettings):
     @field_validator("database_url")
     @classmethod
     def _normalise_driver(cls, v: str) -> str:
+        # Pasted values often carry the dashboard's wrapping: whitespace, quotes or
+        # a leading `psql` command (Neon's "psql" snippet). Keep only the URL.
+        v = v.strip()
+        if v.startswith("psql "):
+            v = v[5:].strip()
+        v = v.strip("'\"").strip()
         # Hosting providers hand out postgres:// or postgresql:// URLs.
         for prefix in ("postgres://", "postgresql://"):
             if v.startswith(prefix):
