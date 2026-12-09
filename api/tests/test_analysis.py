@@ -204,3 +204,24 @@ def test_trained_models_are_loaded_from_json(tmp_path, monkeypatch):
     finally:
         for fn in (secrets._secret_model, impact._trained_weights, importance._weights):
             fn.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "name,text",
+    [
+        ("long_word.js", "const x = '" + "a" * 200_000 + "';"),
+        ("run.js", "ab_" * 70_000),
+        ("dots.js", "x." * 100_000),
+        ("data.json", json.dumps([{"item_name_token": "v" * 40, "id": i} for i in range(4000)])),
+        (
+            "bundle.js",
+            ";".join(f"function f{i}(a,b){{return a.secret_value_{i}+b}}" for i in range(5000)),
+        ),
+    ],
+)
+def test_large_and_minified_files_scan_in_linear_time(name, text):
+    import time
+
+    started = time.perf_counter()
+    build_report(Repo.from_dict({name: text, "package.json": "{}"}))
+    assert time.perf_counter() - started < 5, "a rule is super-linear on this input (ReDoS)"

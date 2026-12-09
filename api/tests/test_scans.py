@@ -172,6 +172,11 @@ def test_importance_labels(signed_up):
     scan_id = c.post(f"/api/projects/{p['id']}/scans", json={}).json()["id"]
     drain(leaky_app)
     pair = c.get(f"/api/scans/{scan_id}/label-pair").json()
+    assert pair["done"] is False and pair["answered"] == 0
+    total = pair["total"]
+    n = len(c.get(f"/api/scans/{scan_id}").json()["report"]["features"])
+    assert total == min(n, 8) * (min(n, 8) - 1) // 2
+
     a, b = pair["a"]["key"], pair["b"]["key"]
     bad = c.post(
         f"/api/scans/{scan_id}/labels", json={"feature_a": a, "feature_b": b, "winner": "nope"}
@@ -179,8 +184,40 @@ def test_importance_labels(signed_up):
     assert bad.status_code == 422
     ok = c.post(f"/api/scans/{scan_id}/labels", json={"feature_a": a, "feature_b": b, "winner": a})
     assert ok.status_code == 201 and ok.json()["labels"] == 1
+    # Answering the same pair again (either order) replaces the answer instead of adding one.
+    again = c.post(
+        f"/api/scans/{scan_id}/labels", json={"feature_a": b, "feature_b": a, "winner": b}
+    )
+    assert again.json()["labels"] == 1
     exported = c.get(f"/api/teams/{_team(c)}/labels").json()
-    assert exported[0]["winner"] == a and set(exported[0]["signals"]) == {a, b}
+    assert (
+        len(exported) == 1 and exported[0]["winner"] == b and set(exported[0]["signals"]) == {a, b}
+    )
+
+    # A skipped pair is not offered again in the same round.
+    nxt = c.get(f"/api/scans/{scan_id}/label-pair").json()
+    skip = f"{nxt['a']['key']}|{nxt['b']['key']}"
+    after_skip = c.get(f"/api/scans/{scan_id}/label-pair", params={"skip": skip}).json()
+    if not after_skip["done"]:
+        assert {after_skip["a"]["key"], after_skip["b"]["key"]} != {
+            nxt["a"]["key"],
+            nxt["b"]["key"],
+        }
+
+    # Every pair is asked exactly once, then the round is done.
+    seen = {frozenset((a, b))}
+    while True:
+        q = c.get(f"/api/scans/{scan_id}/label-pair").json()
+        if q["done"]:
+            break
+        key = frozenset((q["a"]["key"], q["b"]["key"]))
+        assert key not in seen, "a pair was asked twice"
+        seen.add(key)
+        c.post(
+            f"/api/scans/{scan_id}/labels",
+            json={"feature_a": q["a"]["key"], "feature_b": q["b"]["key"], "winner": q["a"]["key"]},
+        )
+    assert len(seen) == total and q["answered"] == total
 
 
 def test_preview_verification(signed_up, monkeypatch):

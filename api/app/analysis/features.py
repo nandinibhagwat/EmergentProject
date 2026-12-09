@@ -23,7 +23,7 @@ PY_IMPORT = re.compile(
 )
 # Any call whose first argument is an /api/ path: fetch, axios, a project's own
 # get()/post() helpers, SWR... Route definitions are excluded by line below.
-API_CALL = re.compile(r"""[\w$.]+\(\s*[`'"](?P<url>/api/[^`'"?$]*)""")
+API_CALL = re.compile(r"""(?<![\w$.])[\w$.]{1,80}\(\s*[`'"](?P<url>/api/[^`'"?$]{0,200})""")
 SERVER_ROUTE_CALL = re.compile(
     r"^(app|router|server|fastify|routes|r)\.(get|post|put|patch|delete|all|route|use)$", re.I
 )

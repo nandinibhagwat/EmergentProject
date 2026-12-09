@@ -124,10 +124,10 @@ export type Diff =
     };
 export type ScanDetail = Scan & { report: Report | null; diff: Diff | null };
 export type Token = { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null };
-export type LabelPair = {
-  a: { key: string; name: string; routes: string[]; tables: string[]; status: string; importance: number };
-  b: { key: string; name: string; routes: string[]; tables: string[]; status: string; importance: number };
-};
+type PairFeature = { key: string; name: string; routes: string[]; tables: string[]; status: string; importance: number };
+export type LabelPair =
+  | { done: false; answered: number; total: number; a: PairFeature; b: PairFeature }
+  | { done: true; answered: number; total: number; skipped: number };
 
 export class ApiError extends Error {
   constructor(
@@ -190,7 +190,8 @@ export const api = {
   startScan: (projectId: string, git_ref?: string) =>
     request<Scan>("POST", `/projects/${projectId}/scans`, git_ref ? { git_ref } : {}),
   scan: (id: string) => request<ScanDetail>("GET", `/scans/${id}`),
-  labelPair: (scanId: string) => request<LabelPair>("GET", `/scans/${scanId}/label-pair`),
+  labelPair: (scanId: string, skip: string[] = []) =>
+    request<LabelPair>("GET", `/scans/${scanId}/label-pair${skip.length ? `?skip=${encodeURIComponent(skip.join(","))}` : ""}`),
   addLabel: (scanId: string, feature_a: string, feature_b: string, winner: string) =>
     request<{ labels: number }>("POST", `/scans/${scanId}/labels`, { feature_a, feature_b, winner }),
   tokens: (projectId: string) => request<Token[]>("GET", `/projects/${projectId}/tokens`),

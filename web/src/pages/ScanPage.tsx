@@ -396,44 +396,66 @@ function Changes({ diff }: { diff: Extract<NonNullable<ScanDetail["diff"]>, { ba
 
 function Teach({ scanId }: { scanId: string }) {
   const [pair, setPair] = useState<LabelPair | null>(null);
-  const [count, setCount] = useState<number | null>(null);
+  const [skipped, setSkipped] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const next = () => api.labelPair(scanId).then(setPair).catch((e) => setError(e.message));
+  const load = (skip: string[]) => api.labelPair(scanId, skip).then(setPair).catch((e) => setError(e.message));
   useEffect(() => {
-    next();
+    load([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scanId]);
   async function pick(winner: string) {
-    if (!pair) return;
+    if (!pair || pair.done) return;
     try {
-      const r = await api.addLabel(scanId, pair.a.key, pair.b.key, winner);
-      setCount(r.labels);
-      next();
+      await api.addLabel(scanId, pair.a.key, pair.b.key, winner);
+      load(skipped);
     } catch (e) {
       setError((e as Error).message);
     }
+  }
+  function skip() {
+    if (!pair || pair.done) return;
+    const next = [...skipped, `${pair.a.key}|${pair.b.key}`];
+    setSkipped(next);
+    load(next);
   }
   return (
     <section className="card">
       <h2>Which feature matters more to your business?</h2>
       <p className="muted">
         Your answers train the importance model for your team, so fix priorities match what you actually care about.
-        {count !== null && ` ${count} answer${count === 1 ? "" : "s"} so far.`}
+        {pair && ` ${pair.answered} of ${pair.total} pairs answered.`}
       </p>
-      {error && <p className="error">{error}</p>}
       {pair && (
-        <div className="pair">
-          {[pair.a, pair.b].map((f) => (
-            <button key={f.key} className="pair-option" onClick={() => pick(f.key)}>
-              <b>{f.name}</b>
-              <span className="muted small">{f.routes.slice(0, 3).join(", ")}</span>
-              {f.tables.length > 0 && <span className="muted small">tables: {f.tables.join(", ")}</span>}
-              <span className="small">current estimate: {Math.round(f.importance)}</span>
-            </button>
-          ))}
+        <div className="meter"><div className="meter-fill imp" style={{ width: `${(100 * pair.answered) / Math.max(pair.total, 1)}%` }} /></div>
+      )}
+      {error && <p className="error">{error}</p>}
+      {pair && !pair.done && (
+        <>
+          <div className="pair">
+            {[pair.a, pair.b].map((f) => (
+              <button key={f.key} className="pair-option" onClick={() => pick(f.key)}>
+                <b>{f.name}</b>
+                <span className="muted small">{f.routes.slice(0, 3).join(", ")}</span>
+                {f.tables.length > 0 && <span className="muted small">tables: {f.tables.join(", ")}</span>}
+                <span className="small">current estimate: {Math.round(f.importance)}</span>
+              </button>
+            ))}
+          </div>
+          <button className="link" onClick={skip}>Skip this pair</button>
+        </>
+      )}
+      {pair && pair.done && (
+        <div className="callout">
+          {pair.answered === pair.total ? (
+            <b>All pairs answered. Thank you, your team's priorities will use these answers.</b>
+          ) : (
+            <>
+              <b>You have seen every pair.</b> {pair.total - pair.answered} skipped pair{pair.total - pair.answered === 1 ? "" : "s"} left.{" "}
+              <button className="link" onClick={() => { setSkipped([]); load([]); }}>Answer the skipped ones</button>
+            </>
+          )}
         </div>
       )}
-      <button className="link" onClick={next}>Skip this pair</button>
     </section>
   );
 }

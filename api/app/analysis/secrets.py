@@ -83,7 +83,8 @@ SUPABASE_JWT = re.compile(
 
 GENERIC_ASSIGN = re.compile(
     r"""(?ix)
-    (?P<name>[a-z0-9_.-]*(secret|passw(or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|token|auth[_-]?key|client[_-]?secret)[a-z0-9_]*)
+    (?<![a-z0-9_.-])  # start at a token boundary, so long runs are scanned once (no ReDoS)
+    (?P<name>[a-z0-9_.-]{0,60}?(secret|passw(or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|token|auth[_-]?key|client[_-]?secret)[a-z0-9_]{0,60})
     \s*["']?\s*[:=]{1,2}\s*
     (?P<q>["'`])(?P<s>[^"'`\s]{8,200})(?P=q)
     """

@@ -1,6 +1,7 @@
 """Scans, preview-URL verification, gate policy, CI tokens, the CI endpoint and importance labels."""
 
 import hashlib
+import json
 import random
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -188,19 +189,56 @@ def generated_tests(scan_id: UUID, db: Session = Depends(user_db)) -> str:
 # --- importance labels (pairwise judgements used to train the importance model) ---
 
 
+MAX_LABEL_FEATURES = 8  # the most important 8 features give at most 28 pairs per scan
+
+
+def _label_features(scan: Scan) -> list[dict]:
+    feats = sorted(scan.report.get("features", []), key=lambda f: -f["importance"])
+    return feats[:MAX_LABEL_FEATURES]
+
+
 @router.get("/scans/{scan_id}/label-pair")
-def label_pair(scan_id: UUID, db: Session = Depends(user_db)) -> dict:
+def label_pair(
+    scan_id: UUID, request: Request, skip: str = "", db: Session = Depends(user_db)
+) -> dict:
+    """The next feature pair this user has not judged yet, least-asked features first.
+
+    `skip` lists pairs to leave out for now, as "a|b,c|d".
+    """
     scan = db.get(Scan, scan_id)
     if scan is None or not scan.report:
         raise SCAN_NOT_FOUND
-    feats = scan.report.get("features", [])
+    feats = _label_features(scan)
     if len(feats) < 2:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, detail="This scan has fewer than two features"
         )
-    a, b = random.sample(feats, 2)  # noqa: S311 - not security sensitive
+    rows = db.execute(
+        select(ImportanceLabel.feature_a, ImportanceLabel.feature_b).where(
+            ImportanceLabel.scan_id == scan.id, ImportanceLabel.user_id == request.state.user.id
+        )
+    ).all()
+    answered = {frozenset(r) for r in rows}
+    skipped = {frozenset(p.split("|")) for p in skip.split(",")[:50] if p.count("|") == 1}
+    keys = [f["key"] for f in feats]
+    pairs = [frozenset((a, b)) for i, a in enumerate(keys) for b in keys[i + 1 :]]
+    total = len(pairs)
+    done = sum(1 for p in pairs if p in answered)
+    open_pairs = [p for p in pairs if p not in answered and p not in skipped]
+    if not open_pairs:
+        return {"done": True, "answered": done, "total": total, "skipped": len(skipped)}
+    seen = {k: sum(1 for p in answered if k in p) for k in keys}
+    least = min(sum(seen[k] for k in p) for p in open_pairs)
+    a, b = sorted(random.choice([p for p in open_pairs if sum(seen[k] for k in p) == least]))  # noqa: S311
+    by_key = {f["key"]: f for f in feats}
     pick = lambda f: {k: f[k] for k in ("key", "name", "routes", "tables", "status", "importance")}  # noqa: E731
-    return {"a": pick(a), "b": pick(b)}
+    return {
+        "done": False,
+        "answered": done,
+        "total": total,
+        "a": pick(by_key[a]),
+        "b": pick(by_key[b]),
+    }
 
 
 @router.post("/scans/{scan_id}/labels", status_code=status.HTTP_201_CREATED)
@@ -219,16 +257,26 @@ def add_label(
     ):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown features")
     signals = {k: feats[k]["importance_signals"] for k in (body.feature_a, body.feature_b)}
+    # Answering the same pair again replaces the earlier answer.
     db.execute(
-        insert(ImportanceLabel).values(
-            team_id=scan.team_id,
-            scan_id=scan.id,
-            feature_a=body.feature_a,
-            feature_b=body.feature_b,
-            winner=body.winner,
-            signals=signals,
-            user_id=request.state.user.id,
-        )
+        text(
+            """
+            INSERT INTO importance_labels (team_id, scan_id, feature_a, feature_b, winner, signals, user_id)
+            VALUES (:team, :scan, :a, :b, :winner, CAST(:signals AS jsonb), :user)
+            ON CONFLICT (scan_id, user_id, least(feature_a, feature_b), greatest(feature_a, feature_b))
+            DO UPDATE SET feature_a = EXCLUDED.feature_a, feature_b = EXCLUDED.feature_b,
+                          winner = EXCLUDED.winner, signals = EXCLUDED.signals, created_at = now()
+            """
+        ),
+        {
+            "team": scan.team_id,
+            "scan": scan.id,
+            "a": body.feature_a,
+            "b": body.feature_b,
+            "winner": body.winner,
+            "signals": json.dumps(signals),
+            "user": request.state.user.id,
+        },
     )
     total = db.scalar(
         select(func.count())
