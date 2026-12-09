@@ -103,9 +103,9 @@ python ../examples/evaluate.py       # precision/recall and impact checks on the
 
 ## Deploy
 
-1. Create a free Postgres database on [Neon](https://neon.tech) and copy its connection string.
+1. Create a free Postgres database on [Neon](https://neon.tech) and copy its **direct** connection string (connection pooling off).
 2. On [Render](https://render.com), create a Blueprint from this repo (it reads `render.yaml`).
-3. Set `DATABASE_URL` (Neon), `ALLOWED_HOSTS` and `PUBLIC_BASE_URL` (your Render hostname). Render generates `SECRET_KEY`. `GITHUB_TOKEN` is optional.
+3. Paste the Neon string as `DATABASE_URL`. Optionally add a read-only `GITHUB_TOKEN` (recommended: free Render instances share outbound IPs, so GitHub's anonymous rate limit runs out fast). Render generates `SECRET_KEY` and tells the app its own hostname.
 4. Each push to `main` redeploys. Migrations run on start.
 
 Scan workers run inside the web process. On Render's free plan the service sleeps when idle; scans queued meanwhile start when it wakes, and a scan cut off mid-run is retried once. To scale out, set `RUN_WORKER=false` on the web service and run `python -m app.scans.worker` as a background worker.

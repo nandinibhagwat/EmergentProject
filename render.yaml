@@ -7,6 +7,8 @@ services:
     plan: free
     healthCheckPath: /api/health
     autoDeploy: true
+    # The public hostname and URL come from Render (RENDER_EXTERNAL_HOSTNAME / _URL).
+    # Set ALLOWED_HOSTS and PUBLIC_BASE_URL only when adding a custom domain.
     envVars:
       - key: ENV
         value: production
@@ -14,10 +16,6 @@ services:
         sync: false # paste the Neon connection string in the Render dashboard
       - key: SECRET_KEY
         generateValue: true
-      - key: ALLOWED_HOSTS
-        sync: false # e.g. shipgate.onrender.com
-      - key: PUBLIC_BASE_URL
-        sync: false # e.g. https://shipgate.onrender.com
       - key: GITHUB_TOKEN
         sync: false # optional, read-only token: private repos and higher rate limits
       - key: RUN_WORKER

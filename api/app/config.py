@@ -1,5 +1,6 @@
 """Application settings, read from environment variables (never from code)."""
 
+import os
 from functools import lru_cache
 from typing import Literal
 
@@ -62,9 +63,21 @@ class Settings(BaseSettings):
     @property
     def allowed_host_list(self) -> list[str]:
         hosts = [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
+        # In-container health checks (Docker, Render) arrive as localhost; Render also
+        # tells the app its public hostname, so it needs no manual ALLOWED_HOSTS.
+        hosts += ["localhost", "127.0.0.1"]
+        if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
+            hosts.append(os.environ["RENDER_EXTERNAL_HOSTNAME"])
         if self.is_production and "*" in hosts:
             raise ValueError("ALLOWED_HOSTS may not contain '*' in production")
-        return hosts
+        return list(dict.fromkeys(hosts))
+
+    @property
+    def base_url(self) -> str:
+        """Public URL of this deployment (Render provides it when not configured)."""
+        if "public_base_url" not in self.model_fields_set and os.environ.get("RENDER_EXTERNAL_URL"):
+            return os.environ["RENDER_EXTERNAL_URL"]
+        return self.public_base_url
 
 
 @lru_cache

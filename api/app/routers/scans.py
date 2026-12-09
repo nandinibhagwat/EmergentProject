@@ -342,7 +342,7 @@ def _ci_identity(authorization: str = Header(default="")) -> tuple[UUID, UUID]:
 def _ci_view(scan: Scan) -> dict:
     report = scan.report or {}
     verdict = report.get("verdict") or {}
-    base = get_settings().public_base_url.rstrip("/")
+    base = get_settings().base_url.rstrip("/")
     return {
         "id": str(scan.id),
         "status": scan.status,

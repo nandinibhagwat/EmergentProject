@@ -30,3 +30,21 @@ def test_unknown_host_rejected(app):
 
 def test_ready_checks_database(client):
     assert client.get("/api/ready").json() == {"status": "ready"}
+
+
+def test_render_hostnames_are_trusted_automatically(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "shipgate-x1.onrender.com")
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://shipgate-x1.onrender.com")
+    s = Settings(allowed_hosts="example.com")
+    assert s.allowed_host_list == [
+        "example.com",
+        "localhost",
+        "127.0.0.1",
+        "shipgate-x1.onrender.com",
+    ]
+    assert s.base_url == "https://shipgate-x1.onrender.com"
+    assert (
+        Settings(public_base_url="https://ship.example.com").base_url == "https://ship.example.com"
+    )
