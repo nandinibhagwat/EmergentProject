@@ -46,7 +46,7 @@ export default function ScanPage({ id }: { id: string }) {
           <div className="spinner" aria-hidden />
           <h2>Scanning{scan.git_ref ? ` ${scan.git_ref}` : ""}</h2>
           <ol className="stages">
-            {["queued", "starting", "downloading", "analysing", "live checks", "comparing"].map((st) => (
+            {["queued", "starting", "downloading", "analysing", "live checks", "AI agent checking findings", "comparing"].map((st) => (
               <li key={st} className={(scan.stage ?? scan.status) === st ? "current" : ""}>{st}</li>
             ))}
           </ol>

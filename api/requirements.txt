@@ -10,3 +10,4 @@ argon2-cffi==25.1.0
 PyJWT==2.15.1
 httpx==0.29.0
 beautifulsoup4==4.15.0
+anthropic==2.19.0

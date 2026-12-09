@@ -28,9 +28,14 @@ def fingerprint(f: dict) -> str:
 
 
 def build_report(
-    repo: Repo, osv_client: httpx.Client | None = None, live_runner=None, secret_scorer=None
+    repo: Repo,
+    osv_client: httpx.Client | None = None,
+    live_runner=None,
+    secret_scorer=None,
+    triage=None,
 ) -> dict:
-    """`live_runner(routes, tables) -> LiveResult` runs live checks when a verified URL exists."""
+    """`live_runner(routes, tables) -> LiveResult` runs live checks when a verified URL exists.
+    `triage(repo, findings) -> TriageResult` is the AI agent that verifies each finding."""
     kwargs = {"secret_scorer": secret_scorer} if secret_scorer else {}
     static = run_static(repo, osv_client=osv_client, **kwargs)
     graph = build_feature_graph(repo, static.routes)
@@ -58,6 +63,10 @@ def build_report(
             and f.evidence.startswith("GET ")
         ):
             f.feature = feature_key_for_path(f.evidence.split(" ", 2)[1])
+
+    agent_out = {"enabled": False}
+    if triage is not None:
+        agent_out = _run_agent(triage, repo, static)
 
     scores = grading_for(static, live)
 
@@ -160,7 +169,8 @@ def build_report(
         "routes": [asdict(r) for r in static.routes],
         "metrics": static.metrics,
         "priorities": priorities,
-        "engine": engines(),
+        "engine": {**engines(), "triage": "agent" if agent_out.get("ran") else "off"},
+        "agent": agent_out,
         "live": None
         if live is None
         else {
@@ -168,6 +178,35 @@ def build_report(
             "pass_rate": live.pass_rate,
             "pages": live.pages[:50],
         },
+    }
+
+
+def _run_agent(triage, repo: Repo, static) -> dict:
+    """Let the AI agent confirm, downgrade or dismiss each finding, then redo the
+    deploy checks so they count only what the agent kept."""
+    from app.agent.triage import apply_verdicts
+    from app.analysis import deploy
+
+    result = triage(repo, static.findings)
+    kept, dismissed = apply_verdicts(static.findings, result)
+    code_findings = [f for f in kept if f.category != "deploy"]
+    static.checks = deploy.run_checks(repo, code_findings, static.routes)
+    static.findings = dedupe(code_findings + deploy.checks_to_findings(static.checks))
+    verdicts = [v["verdict"] for v in result.verdicts.values()]
+    return {
+        "enabled": True,
+        "ran": bool(result.verdicts),
+        "model": result.model,
+        "checked": result.checked,
+        "confirmed": verdicts.count("confirm"),
+        "downgraded": verdicts.count("downgrade"),
+        "dismissed": dismissed,
+        "unchecked": result.checked - len(result.verdicts),
+        "turns": result.turns,
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
+        "stopped": result.stopped,
+        "error": result.error,
     }
 
 

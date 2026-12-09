@@ -289,7 +289,12 @@ def test_trained_models_are_loaded_from_json(tmp_path, monkeypatch):
         order = next(f for f in report["features"] if f["key"] == "order")
         assert order["importance"] == 95.0
         assert all(i["probability"] >= 0.98 for i in order["impact"] if len(i["path"]) == 2)
-        assert report["engine"] == {"secret": "model", "impact": "model", "importance": "model"}
+        assert report["engine"] == {
+            "secret": "model",
+            "impact": "model",
+            "importance": "model",
+            "triage": "off",
+        }
     finally:
         for fn in (secrets._secret_model, impact._trained_weights, importance._weights):
             fn.cache_clear()

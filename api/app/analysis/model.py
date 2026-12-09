@@ -23,6 +23,7 @@ class Finding:
     cwe: str | None = None
     confidence: float = 0.9
     feature: str | None = None  # feature key, filled in by the feature mapper
+    agent: dict | None = None  # the triage agent's verdict, reason and cited evidence
 
     def to_dict(self) -> dict:
         return asdict(self)

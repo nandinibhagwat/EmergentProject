@@ -66,8 +66,15 @@ def test_logout_everywhere_revokes_other_sessions(signed_up, make_client):
 
 def test_tampered_token_rejected(signed_up):
     c, _ = signed_up()
-    token = c.cookies.get(SESSION_COOKIE)
-    c.cookies.set(SESSION_COOKIE, token[:-2] + ("aa" if not token.endswith("aa") else "bb"))
+    stored = next(k for k in c.cookies.jar if k.name == SESSION_COOKIE)
+    token = stored.value
+    c.cookies.delete(SESSION_COOKIE)  # replace the cookie, not add a second one
+    c.cookies.set(
+        SESSION_COOKIE,
+        token[:-2] + ("aa" if not token.endswith("aa") else "bb"),
+        domain=stored.domain,
+        path=stored.path,
+    )
     assert c.get("/api/auth/me").status_code == 401
 
 

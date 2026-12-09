@@ -70,6 +70,24 @@ export type Finding = {
   attack?: string | null;
   effort?: "S" | "M" | "L";
   snippet?: { n: number; text: string; hit: boolean }[];
+  agent?: AgentVerdict | null;
+};
+export type Evidence = { file: string; line: number };
+export type AgentVerdict = { verdict: "confirm" | "downgrade" | "dismiss"; from_severity: Severity | null; reason: string; evidence: Evidence[] };
+export type AgentRun = {
+  enabled: boolean;
+  ran?: boolean;
+  model?: string;
+  checked?: number;
+  confirmed?: number;
+  downgraded?: number;
+  unchecked?: number;
+  dismissed?: { rule_id: string; title: string; severity: Severity; file: string | null; line: number | null; reason: string; evidence: Evidence[] }[];
+  turns?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  stopped?: string;
+  error?: string | null;
 };
 export type Impact = { feature: string; probability: number; path: string[]; reasons: string[] };
 export type Feature = {
@@ -116,7 +134,8 @@ export type Report = {
   routes: { method: string; path: string; file: string; line: number; framework: string; has_auth: boolean; kind: string }[];
   metrics: Record<string, number | string | null>;
   priorities: Priority[];
-  engine?: Record<"secret" | "impact" | "importance", "model" | "rules">;
+  engine?: Record<"secret" | "impact" | "importance", "model" | "rules"> & { triage?: "agent" | "off" };
+  agent?: AgentRun;
   live: { reachable: boolean; pass_rate: number | null; pages: { url: string; status: number | null; ms: number | null; title: string | null }[] } | null;
   verdict?: { verdict: "pass" | "block"; reasons: string[] };
 };

@@ -7,6 +7,7 @@ from uuid import UUID
 import httpx
 from sqlalchemy import select, update
 
+from app.agent.triage import make_runner
 from app.analysis.live import run_live_checks
 from app.analysis.repo import RepoTooLargeError
 from app.analysis.report import build_report, compare, gate_verdict
@@ -60,8 +61,18 @@ def run_scan(
                 _stage(scan_id, actor, "live checks")
                 return run_live_checks(preview, routes, repo, tables, **kwargs)
 
+        agent = make_runner(settings)
+        triage = None
+        if agent is not None:
+
+            def triage(repo_, findings):
+                _stage(scan_id, actor, "AI agent checking findings")
+                return agent(repo_, findings)
+
         try:
-            report = build_report(repo, osv_client=osv_client, live_runner=live_runner)
+            report = build_report(
+                repo, osv_client=osv_client, live_runner=live_runner, triage=triage
+            )
         finally:
             if osv_client:
                 osv_client.close()

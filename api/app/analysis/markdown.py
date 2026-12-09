@@ -60,6 +60,30 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             )
         )
         w("")
+    agent = report.get("agent") or {}
+    if agent.get("ran"):
+        dismissed = agent.get("dismissed") or []
+        w(
+            f"Checking each finding: **AI agent ({agent.get('model')})**. It read the code behind "
+            f"{agent.get('checked')} serious findings: {agent.get('confirmed')} confirmed, "
+            f"{agent.get('downgraded')} downgraded, {len(dismissed)} dismissed as false alarms."
+        )
+        w("")
+        if dismissed:
+            w("### Dismissed by the AI agent")
+            for d in dismissed:
+                where = f"{d['file']}:{d['line']}" if d.get("file") and d.get("line") else ""
+                cited = ", ".join(f"{e['file']}:{e['line']}" for e in d.get("evidence", []))
+                w(
+                    f"- **{d['title']}** ({d['severity']}) {where}: {d['reason']}"
+                    + (f" Checked in {cited}." if cited else "")
+                )
+            w("")
+    elif agent.get("enabled"):
+        w(
+            f"Checking each finding: AI agent did not run ({agent.get('error') or agent.get('stopped')})."
+        )
+        w("")
 
     w("## Scores")
     w("| Area | Score | Grade | |")
@@ -126,6 +150,18 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             if tags:
                 w(" · ".join(tags))
             w("")
+            a = f.get("agent")
+            if a:
+                label = {"confirm": "Confirmed", "downgrade": "Downgraded"}.get(
+                    a["verdict"], "Checked"
+                )
+                was = f" (was {a['from_severity']})" if a.get("from_severity") else ""
+                cited = ", ".join(f"{e['file']}:{e['line']}" for e in a.get("evidence", []))
+                w(
+                    f"**{label} by the AI agent{was}.** {a['reason']}"
+                    + (f" Checked in {cited}." if cited else "")
+                )
+                w("")
             w(f"**What we found.** {f['detail']}")
             if f.get("why"):
                 w("")

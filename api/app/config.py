@@ -39,6 +39,15 @@ class Settings(BaseSettings):
     live_checks_enabled: bool = True
     public_base_url: str = "http://localhost:8000"  # used in CI instructions shown to users
 
+    # AI triage agent. Off until ANTHROPIC_API_KEY is set in the host's environment.
+    anthropic_api_key: str | None = None
+    agent_enabled: bool = True
+    agent_model: str = "claude-opus-5-5"
+    agent_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
+    agent_max_findings: int = 30
+    agent_max_turns: int = 40
+    agent_time_budget_seconds: int = 360
+
     @field_validator("database_url")
     @classmethod
     def _normalise_driver(cls, v: str) -> str:

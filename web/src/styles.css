@@ -516,3 +516,15 @@ table.clickable tbody tr:hover { background: var(--canvas); }
   .viz-grid { grid-template-columns: 1fr; }
   .score-card.overall, .snippet, .sev, .grade, .ml-fill, .rk-fill, .heat td, .viz-svg rect, .top-fixes li::before, .meter-fill { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* AI agent verdicts */
+.agent-note { border-left: 3px solid var(--accent, #0071e3); background: #f5f9ff; padding: 0.6rem 0.8rem; border-radius: 8px; margin-bottom: 0.8rem; }
+.agent-note p { margin: 0.25rem 0 0; }
+.agent-note.agent-downgrade { border-left-color: #c98a00; background: #fffaf0; }
+.agent-tag { font-size: 0.72rem; }
+.agent-tag.agent-confirm { color: #0058b0; }
+.agent-tag.agent-downgrade { color: #8a5d00; }
+.agent-card details summary { cursor: pointer; font-weight: 600; margin: 0.4rem 0; }
+.agent-card .dismissed { list-style: none; padding: 0; margin: 0; }
+.agent-card .dismissed li { padding: 0.6rem 0; border-top: 1px solid rgba(0, 0, 0, 0.06); }
+.agent-card .dismissed p { margin: 0.2rem 0 0; }

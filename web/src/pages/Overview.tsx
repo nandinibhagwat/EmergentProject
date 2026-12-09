@@ -1,6 +1,6 @@
 // The report's first page: a plain-language answer to "can I ship this?", then the
 // charts that explain it.
-import type { Finding, Report, Severity } from "../api";
+import type { AgentRun, Finding, Report, Severity } from "../api";
 import { Heatmap, MeterList, RankedBars, SeverityBar } from "../charts";
 import { Grade, Sev, Status } from "../ui";
 import { EFFORT_TEXT, EffortBadge } from "./FindingItem";
@@ -63,6 +63,42 @@ function packageRows(findings: Finding[]) {
     .sort((a, b) => SEVERITIES.indexOf(a.f.severity) - SEVERITIES.indexOf(b.f.severity));
 }
 
+function AgentSummary({ a }: { a: AgentRun }) {
+  const dismissed = a.dismissed ?? [];
+  if (!a.ran) {
+    return (
+      <section className="card agent-card">
+        <h2>AI agent review</h2>
+        <p className="muted small">{a.error ?? `The agent stopped before checking the findings (${a.stopped ?? "no verdicts"}).`} The findings below come from the static checks only.</p>
+      </section>
+    );
+  }
+  return (
+    <section className="card agent-card">
+      <h2>AI agent review</h2>
+      <p>
+        The agent read the code behind {a.checked} serious finding{a.checked === 1 ? "" : "s"}: <b>{a.confirmed} confirmed</b>, <b>{a.downgraded} downgraded</b> and <b>{dismissed.length} dismissed</b> as false alarms
+        {a.unchecked ? `, ${a.unchecked} not reached` : ""}.
+      </p>
+      {dismissed.length > 0 && (
+        <details>
+          <summary>Why it dismissed {dismissed.length === 1 ? "one finding" : `${dismissed.length} findings`}</summary>
+          <ul className="dismissed">
+            {dismissed.map((d, i) => (
+              <li key={i}>
+                <Sev s={d.severity} /> <b>{d.title}</b> <span className="muted small">{d.file}{d.line ? `:${d.line}` : ""}</span>
+                <p className="small">{d.reason}</p>
+                {d.evidence.length > 0 && <p className="small muted">Checked in {d.evidence.map((e) => `${e.file}:${e.line}`).join(", ")}</p>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <p className="muted small">{a.turns} steps · {((a.input_tokens ?? 0) / 1000).toFixed(0)}k tokens read, {((a.output_tokens ?? 0) / 1000).toFixed(1)}k written</p>
+    </section>
+  );
+}
+
 export default function Overview({ report: r }: { report: Report }) {
   const answer = shipAnswer(r);
   const fixes = topFixes(r);
@@ -94,6 +130,9 @@ export default function Overview({ report: r }: { report: Report }) {
       {r.engine && (
         <div className="engines small">
           <span className="muted">Decided by:</span>
+          <span className={`tag ${r.engine.triage === "agent" ? "owasp" : ""}`}>
+            Checking each finding: {r.engine.triage === "agent" ? `AI agent (${r.agent?.model ?? "Claude"})` : "AI agent off"}
+          </span>
           {([["secret", "Secret detection"], ["impact", "What breaks together"], ["importance", "Feature importance"]] as const).map(([k, label]) => (
             <span key={k} className={`tag ${r.engine![k] === "model" ? "owasp" : ""}`}>
               {label}: {r.engine![k] === "model" ? "trained AI model" : "fallback rules"}
@@ -101,6 +140,7 @@ export default function Overview({ report: r }: { report: Report }) {
           ))}
         </div>
       )}
+      {r.agent?.enabled && <AgentSummary a={r.agent} />}
       <section className={`card ship ship-${answer.tone}`}>
         <h2>Can I ship this?</h2>
         <p className="ship-answer">
