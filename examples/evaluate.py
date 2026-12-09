@@ -79,10 +79,17 @@ def evaluate(folder: Path) -> dict:
 
     feats = {f["key"]: f for f in report["features"]}
     for pair in exp.get("impact", []):
-        imp = {i["feature"]: i["probability"] for i in feats.get(pair["broken"], {}).get("impact", [])}
-        p = imp.get(pair["affects"], 0)
-        check(f"{pair['broken']} breaking affects {pair['affects']} (p >= {pair['min_probability']})",
-              p >= pair["min_probability"], f"p={p}")
+        ranked = [i["feature"] for i in feats.get(pair["broken"], {}).get("impact", [])]
+        probs = {i["feature"]: i["probability"] for i in feats.get(pair["broken"], {}).get("impact", [])}
+        if "within_top" in pair:
+            n = pair["within_top"]
+            rank = ranked.index(pair["affects"]) + 1 if pair["affects"] in ranked else None
+            check(f"{pair['broken']} breaking: {pair['affects']} in its top {n} affected features",
+                  rank is not None and rank <= n, f"rank={rank}")
+        if "min_probability" in pair:
+            p = probs.get(pair["affects"], 0)
+            check(f"{pair['broken']} breaking affects {pair['affects']} (p >= {pair['min_probability']})",
+                  p >= pair["min_probability"], f"p={p}")
     for hi, lo in exp.get("importance_order", []):
         a, b = feats.get(hi, {}).get("importance", -1), feats.get(lo, {}).get("importance", -1)
         check(f"{hi} is more important than {lo}", a > b, f"{a} vs {b}")

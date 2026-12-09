@@ -48,14 +48,31 @@ def _trained_weights(path: str | None) -> dict | None:
         return json.load(fh)
 
 
+def _sigmoid(z: float) -> float:
+    return 1 / (1 + math.exp(-z))
+
+
+def _strongest(model: dict) -> float:
+    """The model's output for the strongest link it can express (every positive
+    signal present, every negative one absent)."""
+    return _sigmoid(model.get("bias", 0.0) + sum(max(0.0, w) for w in model["weights"].values()))
+
+
 def edge_probability(edge: Edge) -> float:
+    """Chance that a break in edge.source reaches edge.target.
+
+    The trained model is calibrated to how often two features are fixed in the
+    same bug-fix commit, which is rare (about 2% of pairs), so its raw outputs
+    are small. They are shown relative to the strongest link the model can
+    express: 100% means "as tightly coupled as two features can be".
+    """
     model = _trained_weights(model_path("impact"))
     if model is None:
         return edge.weight
     z = model.get("bias", 0.0) + sum(
         model["weights"].get(k, 0.0) * v for k, v in edge_signals(edge).items()
     )
-    return 1 / (1 + math.exp(-z))
+    return min(0.95, _sigmoid(z) / _strongest(model))
 
 
 def predict_impact(

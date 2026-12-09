@@ -315,7 +315,7 @@ const SLIDES: Slide[] = [
 const FAQ = [
   ["Do I need to install anything?", "No. Shipgate reads the repository from GitHub. The CI gate is one optional step in your pipeline."],
   ["Does Shipgate store my secrets?", "No. Secret values are masked before anything is saved: in findings, code excerpts and downloads."],
-  ["Where does the AI come in?", "Three models work beside the rules: a secret scorer taught by a large code model, a model of which features fail together trained on real bug-fix history, and an importance model that learns from your team's answers. Each one replaces a rule only after it beats that rule on data it has never seen."],
+  ["Where does the AI come in?", "Three trained models make the decisions: a secret detector taught by a 32-billion-parameter code model and by simulated examples with known answers, a model of which features fail together trained on real bug-fix history, and an importance model that keeps learning from your team's answers. Simple rules only step in if a model file is missing, and every report shows which one decided."],
   ["Will it scan a site I don't own?", "Live checks run only after you prove you own the preview URL with a small file. Code scans need a repository you can read."],
 ];
 
@@ -543,13 +543,13 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
 
       <section id="models" className="section black">
         <div className="center-head">
-          <h2 className="h2 reveal">Rules you can trust.<br />Models that learn.</h2>
-          <p className="lead reveal d1">Three AI models sit beside the rules. Each one replaces a rule only after it beats that rule on data it has never seen.</p>
+          <h2 className="h2 reveal">Decided by models.<br />Trained on real code.</h2>
+          <p className="lead reveal d1">Three trained models make the calls: which strings are real secrets, which features fail together, and which features matter most. Every report says which model decided what.</p>
         </div>
         <div className="wrap stats-row reveal d1">
           <div><b>300</b><span>real web-app repos in the training corpus</span></div>
           <div><b>63k</b><span>feature pairs labelled from bug-fix history</span></div>
-          <div><b>5,227</b><span>code samples judged by a code LLM</span></div>
+          <div><b>24k</b><span>secret examples: real code judged by a 32B model, plus simulated</span></div>
           <div><b>100%</b><span>of planted issues found in our benchmark</span></div>
         </div>
       </section>

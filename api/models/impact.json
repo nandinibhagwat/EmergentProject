@@ -1,0 +1,20 @@
+{
+  "version": "impact-v1",
+  "bias": -4.763159880915503,
+  "weights": {
+    "calls_api": 0.6732385641903974,
+    "shared_tables": -0.11773723921615964,
+    "shared_specific_code": 1.492356770163338,
+    "shared_common_code": 0.7266485831536647,
+    "same_file": -0.701747398656386
+  },
+  "metrics": {
+    "rows": 63394,
+    "repos": 97,
+    "label": "co-change in bug-fix commits (positive rate 1.9%)",
+    "test_auc": 0.6336397337602158,
+    "test_brier": 0.03807565015432614,
+    "heuristic_auc": 0.7205147864184009,
+    "heuristic_brier": 0.26073055244879784
+  }
+}

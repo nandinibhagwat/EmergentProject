@@ -1,0 +1,17 @@
+{
+  "version": "importance-sim-v1",
+  "weights": {
+    "criticality": 0.1997,
+    "reach": 0.065,
+    "blast": 0.5851,
+    "sensitivity": 0.1502
+  },
+  "metrics": {
+    "source": "simulated founder judgements (see ml/importance/simulate_labels.py)",
+    "train_judgements": 26426,
+    "test_judgements": 8808,
+    "test_apps": 750,
+    "heldout_pairwise_accuracy": 0.7833,
+    "rules_pairwise_accuracy": 0.7653
+  }
+}

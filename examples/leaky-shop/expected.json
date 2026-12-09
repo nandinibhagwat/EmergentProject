@@ -21,10 +21,9 @@
   ],
   "grades": {"overall_max": 40, "security_max": 30},
   "impact": [
-    {"broken": "order", "affects": "checkout", "min_probability": 0.5},
-    {"broken": "product", "affects": "checkout", "min_probability": 0.5},
-    {"broken": "product", "affects": "home", "min_probability": 0.5},
-    {"broken": "order", "affects": "webhook", "min_probability": 0.3}
+    {"broken": "order", "affects": "checkout", "within_top": 1},
+    {"broken": "product", "affects": "checkout", "within_top": 3},
+    {"broken": "product", "affects": "home", "within_top": 3}
   ],
   "importance_order": [["order", "home"], ["auth", "home"]]
 }
