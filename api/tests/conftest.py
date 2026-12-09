@@ -11,6 +11,8 @@ import uuid
 import pytest
 
 os.environ.setdefault("ENV", "test")
+# Tests never call the OSV vulnerability database: results change over time.
+os.environ.setdefault("OSV_ENABLED", "false")
 os.environ.setdefault(
     "SECRET_KEY",
     "test-secret-key-that-is-long-enough-1234567890",  # gitleaks:allow (test-only dummy)
