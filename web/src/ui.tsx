@@ -1,5 +1,6 @@
 // Small shared display pieces.
 import type { Severity } from "./api";
+import { scoreColor } from "./charts";
 
 export function gradeClass(grade: string | null | undefined) {
   return `grade grade-${(grade ?? "none").toLowerCase()}`;
@@ -19,7 +20,7 @@ export function ScoreCard({ label, score, grade, hint }: { label: string; score:
       </div>
       <div className="score-num">{Math.round(score)}</div>
       <div className="meter">
-        <div className={`meter-fill ${gradeClass(grade)}`} style={{ width: `${pct}%` }} />
+        <div className="meter-fill" style={{ width: `${pct}%`, background: scoreColor(score) }} />
       </div>
       {hint && <div className="muted small">{hint}</div>}
     </div>

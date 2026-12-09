@@ -2,7 +2,7 @@
 // charts that explain it.
 import type { Finding, Report, Severity } from "../api";
 import { Heatmap, MeterList, RankedBars, SeverityBar } from "../charts";
-import { Sev } from "../ui";
+import { Grade, Sev, Status } from "../ui";
 import { EFFORT_TEXT, EffortBadge } from "./FindingItem";
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
@@ -142,6 +142,57 @@ export default function Overview({ report: r }: { report: Report }) {
           />
         </section>
       </div>
+
+      <div className="viz-grid">
+        <section className="card">
+          <h2>Deploy readiness</h2>
+          <p className="muted small">Checks a production deploy needs. Failed ones cost points.</p>
+          <div className="row" style={{ alignItems: "baseline", gap: "0.4rem", margin: "0.4rem 0 0.8rem" }}>
+            <span className="fact-num">{r.checks.filter((c) => c.passed).length}</span>
+            <span className="muted">of {r.checks.length} checks pass</span>
+          </div>
+          <ul className="plain small">
+            {r.checks.map((c) => (
+              <li key={c.key} style={{ display: "flex", gap: "0.5rem", padding: "0.22rem 0" }}>
+                <b className={c.passed ? "ok" : "error"} aria-label={c.passed ? "passed" : "failed"}>{c.passed ? "✓" : "✗"}</b>
+                <span>{c.label}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section className="card">
+          <h2>Code quality</h2>
+          <p className="muted small">What makes the code safe to change: tests, size, complexity, typing, error handling.</p>
+          <MeterList rows={Object.entries(r.scores.quality_parts).map(([k, v]) => ({ label: k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), value: v }))} />
+        </section>
+      </div>
+
+      {r.features.length > 0 && (
+        <section className="card">
+          <h2>Feature health</h2>
+          <p className="muted small">Each feature your users see, how much it matters to the business, and its own grades.</p>
+          <table>
+            <thead><tr><th>Feature</th><th>Status</th><th style={{ width: "30%" }}>Importance</th><th>Security</th><th>Quality</th><th>Issues</th></tr></thead>
+            <tbody>
+              {r.features.map((f) => (
+                <tr key={f.key}>
+                  <td><b>{f.name}</b></td>
+                  <td><Status s={f.status} /></td>
+                  <td>
+                    <div className="row" style={{ flexWrap: "nowrap" }}>
+                      <div className="ml-track" style={{ flex: 1 }}><span className="ml-fill" style={{ width: `${f.importance}%`, background: "var(--ink)" }} /></div>
+                      <span className="small" style={{ width: "2rem", textAlign: "right" }}>{Math.round(f.importance)}</span>
+                    </div>
+                  </td>
+                  <td><Grade grade={f.security_grade} size="sm" /></td>
+                  <td><Grade grade={f.quality_grade} size="sm" /></td>
+                  <td>{f.findings}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
 
       {owaspRows.length > 0 && (
         <section className="card">

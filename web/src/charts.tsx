@@ -8,16 +8,16 @@ export const SEV_COLOR: Record<Severity, string> = {
   high: "#f18a59",
   medium: "#fbb315",
   low: "#8fa3c0",
-  info: "#5b6170",
+  info: "#c7c7cc",
 };
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
 
 export function scoreColor(v: number) {
-  if (v >= 90) return "#22c55e";
-  if (v >= 80) return "#84cc16";
-  if (v >= 70) return "#eab308";
-  if (v >= 60) return "#f97316";
-  return "#ef4444";
+  if (v >= 90) return "#248a3d";
+  if (v >= 80) return "#5c9a1b";
+  if (v >= 70) return "#c98a00";
+  if (v >= 60) return "#e05a00";
+  return "#d70015";
 }
 
 /** One whole split by severity: a tall segmented bar with a legend that carries the counts. */
@@ -91,7 +91,7 @@ export function RankedBars({ rows, unit = "" }: { rows: { label: string; value: 
   );
 }
 
-const HEAT = ["rgba(255,255,255,0.03)", "#3b1d27", "#6a2431", "#a1323a", "#dc3c3d", "#ff7a6b"];
+const HEAT = ["#f5f5f7", "#ffe9e5", "#ffc2b8", "#f28b7d", "#d93a2b", "#9e1a10"];
 function heatStep(v: number, max: number) {
   if (v <= 0) return 0;
   return Math.min(HEAT.length - 1, 1 + Math.floor(((HEAT.length - 2) * (v - 1)) / Math.max(1, max - 1) + 0.0001));
@@ -118,7 +118,7 @@ export function Heatmap({ rows, cols, value }: { rows: { key: string; label: str
                 const v = value(r.key, c);
                 const step = heatStep(v, max);
                 return (
-                  <td key={c} style={{ background: HEAT[step], color: step >= 5 ? "#0b0d14" : "var(--text)" }} title={`${r.label}, ${c}: ${v}`}>
+                  <td key={c} style={{ background: HEAT[step], color: step >= 4 ? "#fff" : "var(--ink)" }} title={`${r.label}, ${c}: ${v}`}>
                     {v || ""}
                   </td>
                 );
@@ -133,7 +133,7 @@ export function Heatmap({ rows, cols, value }: { rows: { key: string; label: str
 
 export type TrendPoint = { label: string; date: string; values: Record<string, number | null> };
 
-const SERIES_COLOR = ["#338ced", "#e76624", "#00a888", "#9887ef"];
+const SERIES_COLOR = ["#257de0", "#f47230", "#00b894", "#6a4ce2"];
 
 /** Score history: one line per series on a shared 0–100 axis, with a hover crosshair. */
 export function TrendChart({ points, series }: { points: TrendPoint[]; series: string[] }) {
@@ -174,7 +174,7 @@ export function TrendChart({ points, series }: { points: TrendPoint[]; series: s
       >
         {ticks.map((t) => (
           <g key={t}>
-            <line x1={L} x2={W - R} y1={yAt(t)} y2={yAt(t)} stroke={t === 0 ? "#474747" : "#262a36"} />
+            <line x1={L} x2={W - R} y1={yAt(t)} y2={yAt(t)} stroke={t === 0 ? "#c2c2c2" : "#e7e7e7"} />
             <text x={L - 6} y={yAt(t) + 4} textAnchor="end" className="axis">{t}</text>
           </g>
         ))}
@@ -183,7 +183,7 @@ export function TrendChart({ points, series }: { points: TrendPoint[]; series: s
             <text key={i} x={xAt(i)} y={H - 6} textAnchor="middle" className="axis">{p.label}</text>
           ) : null,
         )}
-        {hover !== null && <line x1={xAt(hover)} x2={xAt(hover)} y1={T} y2={H - B} stroke="#5a5f70" />}
+        {hover !== null && <line x1={xAt(hover)} x2={xAt(hover)} y1={T} y2={H - B} stroke="#c2c2c2" />}
         {series.map((s, k) => {
           const pts = points.map((p, i) => (p.values[s] == null ? null : [xAt(i), yAt(p.values[s] as number)] as const));
           const d = pts.reduce((acc, pt, i) => (pt ? `${acc}${acc && pts[i - 1] ? "L" : "M"}${pt[0].toFixed(1)},${pt[1].toFixed(1)}` : acc), "");
@@ -191,7 +191,7 @@ export function TrendChart({ points, series }: { points: TrendPoint[]; series: s
             <g key={s}>
               <path d={d} fill="none" stroke={SERIES_COLOR[k]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
               {pts.map((pt, i) => pt && (i === hover || n === 1 || i === last) ? (
-                <circle key={i} cx={pt[0]} cy={pt[1]} r={4} fill={SERIES_COLOR[k]} stroke="#0b0d14" strokeWidth={2} />
+                <circle key={i} cx={pt[0]} cy={pt[1]} r={4} fill={SERIES_COLOR[k]} stroke="#fff" strokeWidth={2} />
               ) : null)}
             </g>
           );

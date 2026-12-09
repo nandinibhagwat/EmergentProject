@@ -1,11 +1,14 @@
-// Public landing page: what Shipgate is, every feature, and how it works.
+// Public landing page. Light, product-page style: big statements, tiles, real visuals.
 import { useEffect, useRef, useState } from "react";
+import { CodeSnippet, scoreColor } from "../charts";
 import { navigate } from "../router";
+
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 function useReveal() {
   useEffect(() => {
     const els = document.querySelectorAll<HTMLElement>(".reveal");
-    if (!("IntersectionObserver" in window)) {
+    if (!("IntersectionObserver" in window) || reducedMotion()) {
       els.forEach((e) => e.classList.add("in"));
       return;
     }
@@ -17,129 +20,90 @@ function useReveal() {
             io.unobserve(e.target);
           }
         }),
-      { threshold: 0.12 },
+      { threshold: 0.15 },
     );
     els.forEach((e) => io.observe(e));
     return () => io.disconnect();
   }, []);
 }
 
-const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
-function Counter({ to, suffix = "", duration = 1400 }: { to: number; suffix?: string; duration?: number }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [v, setV] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (reducedMotion()) {
-      setV(to);
-      return;
-    }
-    let raf = 0;
-    const io = new IntersectionObserver(([e]) => {
-      if (!e.isIntersecting) return;
-      io.disconnect();
-      const t0 = performance.now();
-      const step = (t: number) => {
-        const k = Math.min(1, (t - t0) / duration);
-        setV(Math.round(to * (1 - Math.pow(1 - k, 3))));
-        if (k < 1) raf = requestAnimationFrame(step);
-      };
-      raf = requestAnimationFrame(step);
-    });
-    io.observe(el);
-    return () => {
-      io.disconnect();
-      cancelAnimationFrame(raf);
-    };
-  }, [to, duration]);
-  return <span ref={ref}>{v}{suffix}</span>;
-}
-
-export function Logo({ size = 28 }: { size?: number }) {
+export function Logo({ size = 22 }: { size?: number }) {
   return <img src="/favicon.svg" alt="" width={size} height={size} />;
 }
 
-/* ---------- hero: a scan that plays itself ---------- */
+/* ---------- line icons (stroke = currentColor) ---------- */
+const ICONS: Record<string, React.ReactNode> = {
+  grades: <><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></>,
+  key: <><circle cx="8" cy="15" r="4" /><path d="M11 12l9-9M17 6l3 3M15 8l2 2" /></>,
+  shield: <><path d="M12 3l8 3v6c0 5-3.5 8.5-8 9.9C7.5 20.5 4 17 4 12V6z" /><path d="M9 12l2 2 4-4" /></>,
+  box: <><path d="M3 7l9-4 9 4v10l-9 4-9-4z" /><path d="M3 7l9 4 9-4M12 11v10" /></>,
+  graph: <><circle cx="5" cy="6" r="2.5" /><circle cx="19" cy="6" r="2.5" /><circle cx="12" cy="18" r="2.5" /><path d="M7 7.5l3.8 8.3M17 7.5l-3.8 8.3M7.5 6h9" /></>,
+  target: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1.5" /></>,
+  list: <><path d="M9 6h12M9 12h12M9 18h12" /><path d="M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17" /></>,
+  globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18" /></>,
+  gate: <><rect x="7" y="2.5" width="10" height="19" rx="3" /><circle cx="12" cy="7.5" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="16.5" r="1.6" /></>,
+  doc: <><path d="M6 2.5h8l4 4v15H6z" /><path d="M14 2.5v4h4M9 12h6M9 16h6" /></>,
+  people: <><circle cx="9" cy="8" r="3.2" /><path d="M3 20c.6-3.4 3-5 6-5s5.4 1.6 6 5" /><circle cx="17" cy="9" r="2.5" /><path d="M16 15c2.6.2 4.4 1.7 5 4.5" /></>,
+  chip: <><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" /><rect x="9.5" y="9.5" width="5" height="5" rx="1" /></>,
+};
+function Icon({ name }: { name: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {ICONS[name]}
+    </svg>
+  );
+}
 
-const STAGES = ["Cloning repository", "Mapping routes and features", "Running 7 security families", "Checking dependencies (OSV)", "Grading and planning fixes"];
-const DEMO_FINDINGS: [string, string, string][] = [
-  ["critical", "Stripe secret key committed in .env", "Secrets"],
-  ["critical", "SQL built from user input in /api/products", "Injection"],
-  ["high", "/api/admin/users has no login check", "Access control"],
-  ["high", "Supabase table orders has row-level security off", "Access control"],
-  ["medium", "Payment webhook does not verify signatures", "Integrity"],
+const CHICLETS: [string, string, string][] = [
+  ["grades", "Grades", "bento"],
+  ["key", "Secrets", "bento"],
+  ["shield", "Vulnerabilities", "findings"],
+  ["box", "Packages", "bento"],
+  ["graph", "Blast radius", "map"],
+  ["target", "Fix plan", "walk"],
+  ["list", "Deploy checks", "bento"],
+  ["globe", "Live checks", "compare"],
+  ["gate", "CI gate", "compare"],
+  ["doc", "Reports", "product"],
+  ["people", "Teams", "about"],
+  ["chip", "AI models", "models"],
 ];
 
-function HeroDemo() {
-  const [t, setT] = useState(reducedMotion() ? 100 : 0);
-  useEffect(() => {
-    if (reducedMotion()) return;
-    const id = setInterval(() => setT((x) => (x >= 120 ? 0 : x + 1)), 110);
-    return () => clearInterval(id);
-  }, []);
-  const stage = Math.min(STAGES.length, Math.floor(t / 8));
-  const scanning = stage < STAGES.length;
-  const k = Math.max(0, Math.min(1, (t - 40) / 20));
-  const shown = scanning ? 0 : Math.min(DEMO_FINDINGS.length, Math.floor((t - 40) / 5) + 1);
-  const scores = [
-    ["Security", 12],
-    ["Quality", 74],
-    ["Deploy", 61],
-  ] as const;
+/* ---------- small visuals ---------- */
+function Gauge({ value, label }: { value: number; label: string }) {
+  const r = 52;
+  const len = Math.PI * r;
   return (
-    <div className="demo glass" aria-label="Animated example of a Shipgate scan" role="img">
-      <div className="demo-bar">
-        <span className="dot r" /><span className="dot y" /><span className="dot g" />
-        <span className="demo-url mono">shipgate › scan github.com/acme/leaky-shop</span>
-      </div>
-      <div className="demo-body">
-        {scanning ? (
-          <ul className="demo-stages">
-            {STAGES.map((s, i) => (
-              <li key={s} className={i < stage ? "done" : i === stage ? "now" : ""}>
-                <span className="tick">{i < stage ? "✓" : i === stage ? "◌" : "·"}</span> {s}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <>
-            <div className="demo-scores">
-              <div className="demo-grade">
-                <span className="grade grade-f grade-lg">F</span>
-                <div>
-                  <div className="muted small">Overall</div>
-                  <b className="big">{Math.round(38 * k)}</b>
-                </div>
-              </div>
-              {scores.map(([label, v]) => (
-                <div key={label} className="demo-meter">
-                  <div className="row small"><span className="muted">{label}</span><b>{Math.round(v * k)}</b></div>
-                  <div className="meter"><div className="meter-fill imp" style={{ width: `${v * k}%` }} /></div>
-                </div>
-              ))}
-            </div>
-            <ul className="demo-findings">
-              {DEMO_FINDINGS.slice(0, shown).map(([sev, title, group]) => (
-                <li key={title} className="pop">
-                  <span className={`sev sev-${sev}`}>{sev}</span>
-                  <span>{title}</span>
-                  <span className="tag">{group}</span>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-      </div>
-    </div>
+    <figure style={{ margin: 0, textAlign: "center" }}>
+      <svg viewBox="0 0 130 78" className="gauge" role="img" aria-label={`${label} ${value} out of 100`}>
+        <path d={`M 13 70 A ${r} ${r} 0 0 1 117 70`} stroke="#e8e8ed" />
+        <path d={`M 13 70 A ${r} ${r} 0 0 1 117 70`} stroke={scoreColor(value)} strokeDasharray={`${(len * value) / 100} ${len}`} />
+        <text x="65" y="66" textAnchor="middle" style={{ fontSize: 26, fontWeight: 600, fill: "currentColor" }}>{value}</text>
+      </svg>
+      <figcaption className="small muted">{label}</figcaption>
+    </figure>
+  );
+}
+
+function MiniGraph() {
+  const n = [[20, 30], [90, 18], [160, 34], [55, 88], [130, 92], [190, 80]];
+  const e = [[0, 3], [1, 3], [1, 4], [3, 4], [4, 5], [2, 5], [2, 4]];
+  const hot = new Set([3, 4, 5]);
+  return (
+    <svg viewBox="0 0 210 110" className="mini-graph" aria-hidden>
+      {e.map(([a, b]) => (
+        <line key={`${a}${b}`} x1={n[a][0]} y1={n[a][1]} x2={n[b][0]} y2={n[b][1]} stroke={hot.has(a) && hot.has(b) ? "#d70015" : "#d2d2d7"} strokeWidth={2} strokeDasharray={hot.has(a) && hot.has(b) ? "5 4" : undefined} />
+      ))}
+      {n.map(([x, y], i) => (
+        <circle key={i} cx={x} cy={y} r={i === 3 ? 10 : 8} fill={i === 3 ? "#1d1d1f" : hot.has(i) ? "#ffe9e5" : "#fff"} stroke={i === 3 ? "#1d1d1f" : hot.has(i) ? "#d70015" : "#c7c7cc"} strokeWidth={2} />
+      ))}
+    </svg>
   );
 }
 
 /* ---------- interactive feature map ---------- */
-
-type Node = { key: string; name: string; x: number; y: number };
-const NODES: Node[] = [
+type MapNode = { key: string; name: string; x: number; y: number };
+const NODES: MapNode[] = [
   { key: "auth", name: "Login", x: 110, y: 70 },
   { key: "products", name: "Products", x: 300, y: 50 },
   { key: "home", name: "Home", x: 480, y: 80 },
@@ -150,7 +114,7 @@ const NODES: Node[] = [
   { key: "admin", name: "Admin", x: 130, y: 310 },
 ];
 const BREAKS: Record<string, [string, number, string][]> = {
-  auth: [["cart", 0.71, "Cart reads the session"], ["checkout", 0.68, "Checkout needs a signed-in user"], ["admin", 0.83, "Admin checks the same token"], ["orders", 0.62, "Orders are per user"]],
+  auth: [["admin", 0.83, "Admin checks the same token"], ["cart", 0.71, "Cart reads the session"], ["checkout", 0.68, "Checkout needs a signed-in user"], ["orders", 0.62, "Orders are per user"]],
   products: [["home", 0.74, "Home lists featured products"], ["cart", 0.66, "Cart stores product ids"], ["checkout", 0.58, "Checkout prices products"]],
   home: [],
   cart: [["checkout", 0.81, "Checkout starts from the cart"]],
@@ -171,12 +135,6 @@ function MapDemo() {
   return (
     <div className="map-demo">
       <svg viewBox="0 0 680 380" className="map-svg" role="group" aria-label="Example feature map. Choose a feature to see what else would break.">
-        <defs>
-          <linearGradient id="edge-hot" x1="0" x2="1">
-            <stop offset="0" stopColor="#f472b6" />
-            <stop offset="1" stopColor="#ef4444" />
-          </linearGradient>
-        </defs>
         {EDGES.map(([a, b]) => {
           const hot = (a === sel && hits.has(b)) || (b === sel && hits.has(a));
           return <line key={a + b} x1={pos[a].x} y1={pos[a].y} x2={pos[b].x} y2={pos[b].y} className={hot ? "edge hot" : "edge"} />;
@@ -198,19 +156,19 @@ function MapDemo() {
             >
               {p !== undefined && <circle r={30} className="ring" />}
               <circle r={22} />
-              <text y={42} textAnchor="middle" className="mlabel">{n.name}</text>
-              {p !== undefined && <text y={-32} textAnchor="middle" className="mpct">{Math.round(p * 100)}%</text>}
+              <text y={44} textAnchor="middle" className="mlabel">{n.name}</text>
+              {p !== undefined && <text y={-34} textAnchor="middle" className="mpct">{Math.round(p * 100)}%</text>}
             </g>
           );
         })}
       </svg>
-      <div className="map-side glass">
+      <div className="map-side">
         <h3>If {pos[sel].name} breaks</h3>
         {BREAKS[sel].length === 0 ? (
           <p className="muted">Nothing else depends on it. A failure stays contained.</p>
         ) : (
           <ul className="plain">
-            {[...BREAKS[sel]].sort((a, b) => b[1] - a[1]).map(([k, p, why]) => (
+            {BREAKS[sel].map(([k, p, why]) => (
               <li key={k}>
                 <b className="impact-pct">{Math.round(p * 100)}%</b> <b>{pos[k].name}</b>
                 <div className="muted small">{why}</div>
@@ -218,91 +176,168 @@ function MapDemo() {
             ))}
           </ul>
         )}
-        <p className="muted small">Click any feature on the map.</p>
+        <p className="muted small">Choose any feature on the map.</p>
       </div>
     </div>
   );
 }
 
-/* ---------- fix plan demo ---------- */
-
-const PLAN = {
-  "Fix now": [["critical", "Rotate the Stripe key and remove .env from git", "S"], ["critical", "Use a parameterised query in /api/products", "S"], ["high", "Add an admin check to /api/admin/users", "M"]],
-  "Fix soon": [["high", "Turn on row-level security for orders", "M"], ["medium", "Verify Stripe webhook signatures", "S"]],
-  "Safe to skip": [["low", "Long file: web/src/pages/Products.jsx", "L"], ["info", "TODO comments in the about page", "S"]],
-} as const;
-
-function PlanDemo() {
-  const [tab, setTab] = useState<keyof typeof PLAN>("Fix now");
-  return (
-    <div className="plan-demo glass">
-      <div className="seg" role="tablist">
-        {(Object.keys(PLAN) as (keyof typeof PLAN)[]).map((k) => (
-          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
-            {k} <span className="badge">{PLAN[k].length}</span>
-          </button>
-        ))}
-      </div>
-      <ul className="plain plan-list" key={tab}>
-        {PLAN[tab].map(([sev, t, e]) => (
-          <li key={t} className="pop">
-            <span className={`sev sev-${sev}`}>{sev}</span> <span className="grow">{t}</span> <span className={`effort effort-${e}`}>Effort {e}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/* ---------- content ---------- */
-
-const FEATURES: { icon: string; title: string; body: string; points: string[] }[] = [
-  { icon: "🛡️", title: "Three grades, one verdict", body: "Every scan scores security, code quality and deployment readiness from 0 to 100, with an A to F grade for each and for the whole app.", points: ["Security split into 7 areas", "Quality from tests, complexity, strict types", "Deploy from health checks, env config, lockfiles"] },
-  { icon: "🔑", title: "Secret detection, safely", body: "Finds API keys, database passwords, JWT secrets and committed .env files. The values are masked everywhere, so a report never leaks what it found.", points: ["Known key formats plus entropy scoring", "Learned scoring model trained on a GPU", "Excerpts masked before they are stored"] },
-  { icon: "🧨", title: "Vulnerability rules", body: "Looks for the mistakes AI-built apps make most: injection, routes without a login check, other users' records reachable by id, open CORS, unsafe HTML.", points: ["Mapped to the OWASP Top 10", "Supabase row-level security and Firebase rules", "Unsigned payment webhooks"] },
-  { icon: "📦", title: "Vulnerable packages", body: "Reads package manifests and lockfiles and checks every pinned dependency against the public OSV advisory database.", points: ["npm and PyPI", "Worst advisory severity per package", "The version to upgrade to"] },
-  { icon: "🕸️", title: "Feature map and blast radius", body: "Groups routes, pages and tables into features and links the ones that share code, data or calls, so you see what else breaks when one feature fails.", points: ["Probability per affected feature", "The path the failure travels", "At-risk and broken features flagged"] },
-  { icon: "🎯", title: "Importance and fix order", body: "Scores how much each feature matters (money, logins, personal data, traffic) and turns all findings into a plan: fix now, fix soon, safe to skip.", points: ["Effort estimate on every fix", "Score after the top 3 fixes", "Teach it what matters to your business"] },
-  { icon: "📋", title: "Deploy checklist", body: "Checks what a production deploy needs: build scripts, health endpoint, environment examples, lockfiles, error handling and more.", points: ["Required checks marked", "Points per check", "Clear pass or fail reason"] },
-  { icon: "🌐", title: "Live checks on your preview", body: "Point Shipgate at a preview URL you own. It verifies ownership, then calls your real pages and APIs and folds the results into the grades.", points: ["Ownership proof file", "Status and response time per page", "Playwright smoke tests to download"] },
-  { icon: "🚦", title: "CI gate for pull requests", body: "Add one step to your pipeline. Shipgate scans the branch and passes or blocks the merge according to a policy your team sets.", points: ["Block on critical, new high or regressions", "Minimum security score", "Per-project CI tokens"] },
-  { icon: "📈", title: "Reports people can read", body: "A plain answer to \"can I ship this?\", charts by severity, area and feature, code excerpts with the bad line marked, and a trend across scans.", points: ["Download as Markdown", "Print or save as PDF", "What changed since the last scan"] },
-  { icon: "👥", title: "Teams with real isolation", body: "Projects belong to teams with owner, admin and member roles. The database itself keeps each team's data apart with row-level security.", points: ["Per-request database role", "CSRF-protected sessions", "Strict content security policy"] },
-  { icon: "🧠", title: "Models that learn", body: "Three trained models sit beside the rules: secret scoring, failure spread and feature importance. Each one only goes live when it beats the rule it replaces.", points: ["Distilled from Qwen2.5-Coder on a GPU", "Trained on real bug-fix history", "Your answers in Teach Shipgate"] },
+/* ---------- sticky scroll walkthrough ---------- */
+const WALK = [
+  { eb: "Step 1", title: "Point it at a repo.", body: "Shipgate downloads the code, finds every route, page and table, and groups them into the features your users see." },
+  { eb: "Step 2", title: "See every problem, in plain words.", body: "Each issue says what is wrong, why it matters, how an attacker would use it, and shows the exact line." },
+  { eb: "Step 3", title: "Know what else breaks.", body: "Features that share code, data or calls are linked, so one problem shows its whole blast radius." },
+  { eb: "Step 4", title: "Fix in the right order.", body: "Severity, business importance and effort become a short list: fix now, fix soon, safe to skip." },
 ];
 
-const STEPS = [
-  ["Connect", "Add a GitHub repository, and a preview URL if you have one."],
-  ["Scan", "Shipgate downloads the code, maps features and runs every check in about a minute."],
-  ["Read", "Get grades, a ship verdict, charts and a fix plan in plain language."],
-  ["Gate", "Add the CI step so the next risky change is blocked before it merges."],
+function WalkPane({ i }: { i: number }) {
+  if (i === 0)
+    return (
+      <div className="pane-card">
+        <div className="small muted mono" style={{ marginBottom: "0.8rem" }}>github.com/acme/leaky-shop</div>
+        <ul className="scan-lines">
+          {["Downloaded 10 files, 165 lines", "Found 12 API routes and 3 tables", "Mapped 7 features", "Checked every package against OSV"].map((t) => (
+            <li key={t}><span className="t">✓</span>{t}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  if (i === 1)
+    return (
+      <div className="pane-card">
+        {[["critical", "Table orders has no row-level security"], ["critical", "Passwords compared as plain text"], ["high", "Token signing secret hard-coded"], ["high", "GET /api/admin/users has no login check"], ["medium", "Raw HTML inserted into the page"]].map(([s, t]) => (
+          <div key={t} className="pane-row"><span className={`sev sev-${s}`}>{s}</span><span className="grow">{t}</span></div>
+        ))}
+      </div>
+    );
+  if (i === 2)
+    return (
+      <div className="pane-card">
+        <MiniGraph />
+        <div className="pane-row"><b className="impact-pct">81%</b><span className="grow">Checkout breaks with Cart</span></div>
+        <div className="pane-row"><b className="impact-pct">77%</b><span className="grow">Orders breaks with Checkout</span></div>
+      </div>
+    );
+  return (
+    <div className="pane-card">
+      {([["Fix now", 3, "#d70015"], ["Fix soon", 6, "#e08a00"], ["Safe to skip", 13, "#86868b"]] as const).map(([l, n, c]) => (
+        <div key={l} className="pane-row">
+          <span style={{ width: 10, height: 10, borderRadius: "50%", background: c }} />
+          <span className="grow">{l}</span>
+          <b>{n}</b>
+        </div>
+      ))}
+      <p className="small muted" style={{ margin: "0.8rem 0 0" }}>Each fix shows how long it takes and what it does to the score.</p>
+    </div>
+  );
+}
+
+function Walkthrough() {
+  const [on, setOn] = useState(0);
+  const refs = useRef<(HTMLDivElement | null)[]>([]);
+  useEffect(() => {
+    if (!("IntersectionObserver" in window)) return;
+    const io = new IntersectionObserver(
+      (entries) => entries.forEach((e) => e.isIntersecting && setOn(Number((e.target as HTMLElement).dataset.i))),
+      { rootMargin: "-45% 0px -45% 0px" },
+    );
+    refs.current.forEach((r) => r && io.observe(r));
+    return () => io.disconnect();
+  }, []);
+  return (
+    <div className="walk wrap">
+      <div>
+        {WALK.map((w, i) => (
+          <div key={w.title} ref={(el) => { refs.current[i] = el; }} data-i={i} className={`walk-step ${on === i ? "on" : ""}`}>
+            <div className="eb">{w.eb}</div>
+            <h3>{w.title}</h3>
+            <p>{w.body}</p>
+            <div className="pane-inline"><WalkPane i={i} /></div>
+          </div>
+        ))}
+      </div>
+      <div className="walk-stage" aria-hidden>
+        {WALK.map((w, i) => (
+          <div key={w.title} className={`walk-pane ${on === i ? "on" : ""}`}><WalkPane i={i} /></div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- carousels ---------- */
+function Shelf({ children, label }: { children: React.ReactNode; label: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const by = (d: number) => ref.current?.scrollBy({ left: d * Math.min(ref.current.clientWidth * 0.8, 700), behavior: reducedMotion() ? "auto" : "smooth" });
+  return (
+    <>
+      <div className="shelf" ref={ref} role="region" aria-label={label} tabIndex={0}>{children}</div>
+      <div className="shelf-nav">
+        <button aria-label="Previous" onClick={() => by(-1)}>‹</button>
+        <button aria-label="Next" onClick={() => by(1)}>›</button>
+      </div>
+    </>
+  );
+}
+
+type Slide = { sev: string; group: string; title: string; why: string; file: string; code: [number, string, boolean][]; fix: string };
+const SLIDES: Slide[] = [
+  {
+    sev: "critical", group: "Access control", title: "Anyone can read every order",
+    why: "Row-level security is off on the orders table, and the public key ships in the browser.",
+    file: "supabase/migrations/0001_init.sql:3",
+    code: [[2, "create table products (id serial primary key, name text);", false], [3, "create table orders (id serial primary key, user_id uuid, total int);", true], [4, "alter table products enable row level security;", false]],
+    fix: "Turn on row-level security for orders, then add a policy per user.",
+  },
+  {
+    sev: "critical", group: "Injection", title: "SQL built from user input",
+    why: "A crafted email can read or delete the whole users table.",
+    file: "server/index.js:11",
+    code: [[10, "app.post('/api/login', async (req, res) => {", false], [11, "  db.query(\"SELECT * FROM users WHERE email = '\" + req.body.email + \"'\")", true], [12, "  const user = result.rows[0];", false]],
+    fix: "Use a parameterised query: db.query('… WHERE email = $1', [email]).",
+  },
+  {
+    sev: "high", group: "Secrets", title: "Signing secret in the code",
+    why: "Anyone who reads the repo can forge a login token for any user.",
+    file: "server/auth.js:2",
+    code: [[1, "const jwt = require('jsonwebtoken');", false], [2, "const SECRET = \"••••••\";", true], [3, "module.exports.sign = (u) => jwt.sign(u, SECRET);", false]],
+    fix: "Load it from an environment variable and rotate the old one.",
+  },
+  {
+    sev: "high", group: "Access control", title: "Admin list with no login check",
+    why: "The route returns every user's email to whoever calls it.",
+    file: "server/index.js:47",
+    code: [[46, "// admin", false], [47, "app.get('/api/admin/users', async (req, res) => {", true], [48, "  res.json(await db.query('SELECT * FROM users'));", false]],
+    fix: "Add the auth middleware and check for the admin role.",
+  },
 ];
 
 const FAQ = [
   ["Do I need to install anything?", "No. Shipgate reads the repository from GitHub. The CI gate is one optional step in your pipeline."],
-  ["Does Shipgate store my secrets?", "No. Secret values are masked before anything is saved, in findings, code excerpts and downloads alike."],
-  ["How does it answer without the trained models?", "With rules and scoring built from security practice: known key formats and entropy for secrets, shared code, data and calls for the feature map, and signals like payments, logins and personal data for importance. The trained models are tested against these rules and replace them only when they score better."],
-  ["Will it scan a site I don't own?", "Live checks run only after you prove ownership of the preview URL with a small file. Code scans need a repository you can read."],
+  ["Does Shipgate store my secrets?", "No. Secret values are masked before anything is saved: in findings, code excerpts and downloads."],
+  ["Where does the AI come in?", "Three models work beside the rules: a secret scorer taught by a large code model, a model of which features fail together trained on real bug-fix history, and an importance model that learns from your team's answers. Each one replaces a rule only after it beats that rule on data it has never seen."],
+  ["Will it scan a site I don't own?", "Live checks run only after you prove you own the preview URL with a small file. Code scans need a repository you can read."],
 ];
 
 export default function Landing({ signedIn }: { signedIn: boolean }) {
   useReveal();
-  const [open, setOpen] = useState<number | null>(2);
+  const [open, setOpen] = useState<number | null>(0);
   const start = () => navigate(signedIn ? "/" : "/signup");
+  const go = (id: string) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    document.getElementById(id)?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" });
+  };
   return (
     <div className="landing">
-      <div className="orbs" aria-hidden>
-        <span className="orb o1" /><span className="orb o2" /><span className="orb o3" />
-      </div>
-      <header className="lnav">
-        <a href="/" className="brand" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0 }); }}>
-          <Logo /> <span>Shipgate</span>
-        </a>
-        <nav className="lnav-links">
-          <a href="#features">Features</a>
-          <a href="#map">Feature map</a>
-          <a href="#how">How it works</a>
-          <a href="#about">About</a>
+      <header className="gnav">
+        <a href="/" className="brand" onClick={go("top")}><Logo /> Shipgate</a>
+        <nav aria-label="Sections">
+          <a href="#bento" onClick={go("bento")}>Features</a>
+          <a href="#walk" onClick={go("walk")}>How it works</a>
+          <a href="#map" onClick={go("map")}>Blast radius</a>
+          <a href="#models" onClick={go("models")}>AI models</a>
+          <a href="#compare" onClick={go("compare")}>Scan types</a>
+          <a href="#about" onClick={go("about")}>About</a>
         </nav>
         <div className="row">
           {signedIn ? (
@@ -316,141 +351,266 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
         </div>
       </header>
 
-      <section className="hero">
-        <div className="hero-copy reveal">
-          <span className="pill"><span className="pill-dot" /> Security gate for AI-built apps</span>
-          <h1 className="display">
-            Ship what you built.<br />
-            <span className="gradient-text">Not its holes.</span>
-          </h1>
-          <p className="lead">
-            Shipgate reads your app's code and live preview, grades it on security, code quality and deployment readiness,
-            shows which features break together, and tells you exactly what to fix first.
-          </p>
-          <div className="row">
-            <button className="primary lg" onClick={start}>{signedIn ? "Open dashboard" : "Scan your first repo"} →</button>
-            <a className="button lg" href="#features">See every feature</a>
+      <div id="top" className="wrap store-head">
+        <h1 className="reveal">Shipgate. <span>The quickest way to know if your app is ready to ship.</span></h1>
+        <div className="store-aside reveal d1">
+          <div><span className="q">New to Shipgate?</span><br /><a className="more" href="#walk" onClick={go("walk")}>See how a scan works</a></div>
+          <div><span className="q">Have a repo ready?</span><br /><a className="more" href="/signup" onClick={(e) => { e.preventDefault(); start(); }}>Scan it now</a></div>
+        </div>
+      </div>
+      <nav className="chiclets" aria-label="Features">
+        {CHICLETS.map(([ic, label, target]) => (
+          <a key={label} className="chiclet" href={`#${target}`} onClick={go(target)}>
+            <span className="ic"><Icon name={ic} /></span>
+            {label}
+          </a>
+        ))}
+      </nav>
+
+      <div className="wrap"><h2 className="sec-title reveal">The essentials. <span>What one scan tells you.</span></h2></div>
+      <Shelf label="Feature highlights">
+        <article className="scard dark">
+          <div className="eb">Verdict</div>
+          <h3>Can I ship this? A straight answer.</h3>
+          <p>Not yet, risky, or yes, with the reason in one sentence and the three fixes that matter most.</p>
+          <div className="vis grade-row"><span className="grade grade-f">F</span><span className="grade grade-d">D</span><span className="grade grade-c">C</span><span className="grade grade-b">B</span><span className="grade grade-a">A</span></div>
+        </article>
+        <article className="scard">
+          <div className="eb">Scores</div>
+          <h3>Three grades, out of 100.</h3>
+          <p>Security, code quality and deployment readiness, each with its own grade.</p>
+          <div className="vis" style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}><Gauge value={12} label="Security" /><Gauge value={78} label="Quality" /><Gauge value={45} label="Deploy" /></div>
+        </article>
+        <article className="scard">
+          <div className="eb">Secrets</div>
+          <h3>Leaked keys, caught and hidden.</h3>
+          <p>API keys, database passwords and JWT secrets are found, then masked in everything Shipgate stores.</p>
+          <div className="vis">
+            <div className="mask-line"><span className="k">STRIPE_SECRET_KEY</span>=<span className="m">sk_live_xxxxxxxxxx</span></div>
+            <div className="mask-line"><span className="k">DATABASE_URL</span>=postgres://app:<span className="m">xxxxxxxx</span>@db</div>
+          </div>
+        </article>
+        <article className="scard">
+          <div className="eb">Blast radius</div>
+          <h3>One bug. Every feature it can take down.</h3>
+          <p>Shared files, tables and calls link features, with a percentage for each.</p>
+          <div className="vis"><MiniGraph /></div>
+        </article>
+        <article className="scard dark">
+          <div className="eb">Fix plan</div>
+          <h3>A to-do list, not a wall of warnings.</h3>
+          <p>Weighed by severity, how much the feature matters, and effort.</p>
+          <div className="vis mini-bars">
+            <div>Fix now <span style={{ width: "30%", background: "#ff453a" }} /></div>
+            <div>Fix soon <span style={{ width: "55%", background: "#ff9f0a" }} /></div>
+            <div>Safe to skip <span style={{ width: "90%", background: "#636366" }} /></div>
+          </div>
+        </article>
+        <article className="scard">
+          <div className="eb">CI gate</div>
+          <h3>Stop risky changes before they merge.</h3>
+          <p>One pipeline step. Your policy decides pass or block.</p>
+          <div className="vis row"><span className="verdict verdict-pass">Ready to ship</span><span className="verdict verdict-block">Blocked</span></div>
+        </article>
+      </Shelf>
+
+      <section id="product" className="section black" style={{ marginTop: "3rem" }}>
+        <div className="center-head">
+          <h2 className="display reveal">Ship what you built.<br />Not its holes.</h2>
+          <p className="lead reveal d1">A full security, quality and deploy review of an AI-built app, written for people who don't have a security engineer.</p>
+          <div className="ctas reveal d2">
+            <button className="primary lg" onClick={start}>{signedIn ? "Open dashboard" : "Scan your first repo"}</button>
+            <a className="more" href="#walk" onClick={go("walk")}>See how it works</a>
           </div>
         </div>
-        <div className="reveal delay-1">
-          <HeroDemo />
+        <div className="product-shot reveal d2">
+          <div className="frame">
+            <div className="frame-bar"><i /><i /><i /></div>
+            <img src="/shots/report.jpg" width={1600} height={1000} alt="A Shipgate report: an F grade, the top three fixes, issues by severity and security by area." loading="lazy" />
+          </div>
         </div>
       </section>
 
-      <section className="stats reveal">
-        <div><b><Counter to={3} /></b><span>grades per scan</span></div>
-        <div><b><Counter to={7} /></b><span>security areas</span></div>
-        <div><b><Counter to={100} suffix="%" /></b><span>of planted bugs found in our benchmark</span></div>
-        <div><b><Counter to={93} suffix="%" /></b><span>benchmark precision</span></div>
+      <section id="bento" className="section tile">
+        <div className="center-head">
+          <h2 className="h2 reveal">Every part of your app.<br />At a glance.</h2>
+          <p className="lead reveal d1">Twelve checks and views, each answering one question you have before launch.</p>
+        </div>
+        <div className="wrap bento">
+          <div className="bt span-4 reveal">
+            <div className="eb">Grades</div>
+            <h3>Security, quality and deploy, scored on their own.</h3>
+            <p>Each score runs from 0 to 100 and gets a letter grade. The overall grade blends all three.</p>
+            <div className="vis" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
+              <Gauge value={12} label="Security" /><Gauge value={78} label="Code quality" /><Gauge value={45} label="Deploy readiness" />
+            </div>
+          </div>
+          <div className="bt span-2 dark reveal d1">
+            <div className="eb">Security areas</div>
+            <div className="big-num">7</div>
+            <p>Secrets, access control, injection, authentication, configuration, integrity and dependencies, each scored on its own.</p>
+          </div>
+          <div className="bt span-2 reveal">
+            <div className="eb">Secrets</div>
+            <h3>Found. Then masked.</h3>
+            <div className="vis">
+              <div className="mask-line"><span className="k">JWT_SECRET</span> = <span className="m">xxxxxxxxxxxxxx</span></div>
+              <div className="mask-line"><span className="k">.env</span> committed to git</div>
+            </div>
+          </div>
+          <div className="bt span-2 reveal d1">
+            <div className="eb">Standards</div>
+            <div className="big-num" style={{ whiteSpace: "nowrap", fontSize: "clamp(2.8rem, 4.5vw, 3.8rem)" }}>Top 10</div>
+            <p>Every security issue is mapped to its OWASP Top 10 category and CWE.</p>
+          </div>
+          <div className="bt span-2 reveal d2">
+            <div className="eb">Packages</div>
+            <h3>Known-vulnerable dependencies.</h3>
+            <p>Checked against the public OSV database, with the version to upgrade to.</p>
+            <div className="vis pill-list"><span>npm</span><span>PyPI</span><span>lockfiles</span></div>
+          </div>
+          <div className="bt span-3 reveal">
+            <div className="eb">Blast radius</div>
+            <h3>What breaks together.</h3>
+            <p>A probability for each linked feature, and the path a failure travels.</p>
+            <div className="vis"><MiniGraph /></div>
+          </div>
+          <div className="bt span-3 dark reveal d1">
+            <div className="eb">Fix plan</div>
+            <h3>Three buckets. One order.</h3>
+            <div className="vis mini-bars">
+              <div>Fix now <span style={{ width: "22%", background: "#ff453a" }} /></div>
+              <div>Fix soon <span style={{ width: "40%", background: "#ff9f0a" }} /></div>
+              <div>Safe to skip <span style={{ width: "88%", background: "#636366" }} /></div>
+            </div>
+            <p style={{ marginTop: "1rem" }}>Each fix shows its effort: under an hour, a few hours, or a day.</p>
+          </div>
+          <div className="bt span-2 reveal">
+            <div className="eb">Deploy checklist</div>
+            <h3>Ready for production?</h3>
+            <ul className="plain small vis">
+              {([["Health endpoint", false], ["Lockfile present", false], ["Env vars documented", false], ["Build script", true], ["Error handler", false]] as const).map(([t, ok]) => (
+                <li key={t} style={{ padding: "0.25rem 0", display: "flex", gap: 8 }}><b style={{ color: ok ? "#248a3d" : "#d70015" }}>{ok ? "✓" : "✗"}</b>{t}</li>
+              ))}
+            </ul>
+          </div>
+          <div className="bt span-2 reveal d1">
+            <div className="eb">Live checks</div>
+            <h3>Your real preview, called.</h3>
+            <div className="vis small mono">
+              <div className="pane-row"><span className="grow">/</span><span className="ok">200</span><span className="muted">84 ms</span></div>
+              <div className="pane-row"><span className="grow">/api/products</span><span className="ok">200</span><span className="muted">131 ms</span></div>
+              <div className="pane-row"><span className="grow">/api/orders</span><span className="error">500</span><span className="muted">212 ms</span></div>
+            </div>
+          </div>
+          <div className="bt span-2 reveal d2">
+            <div className="eb">Reports</div>
+            <h3>Share it anywhere.</h3>
+            <p>Markdown for tickets, PDF for people, Playwright smoke tests for CI, and a score trend across scans.</p>
+          </div>
+        </div>
       </section>
 
-      <section id="features" className="lsec">
-        <div className="lsec-head reveal">
-          <span className="eyebrow">Everything in one scan</span>
-          <h2 className="h2">Twelve things Shipgate does for you</h2>
-          <p className="lead">From a leaked key to a broken checkout, each feature answers one question a founder asks before launch.</p>
+      <section id="walk" className="section">
+        <div className="center-head">
+          <h2 className="h2 reveal">From repo to verdict.<br />In about a minute.</h2>
         </div>
-        <div className="fgrid">
-          {FEATURES.map((f, i) => (
-            <article key={f.title} className={`fcard glass reveal delay-${i % 3}`}>
-              <div className="ficon" aria-hidden>{f.icon}</div>
-              <h3 className="ftitle">{f.title}</h3>
-              <p>{f.body}</p>
-              <ul>
-                {f.points.map((p) => <li key={p}>{p}</li>)}
-              </ul>
+        <Walkthrough />
+      </section>
+
+      <section id="findings" className="section tile">
+        <div className="wrap"><h2 className="sec-title reveal">Real findings. <span>What Shipgate shows you, line by line.</span></h2></div>
+        <div className="fcar" role="region" aria-label="Example findings" tabIndex={0}>
+          {SLIDES.map((s) => (
+            <article key={s.title} className="fslide">
+              <div className="row"><span className={`sev sev-${s.sev}`}>{s.sev}</span><span className="tag">{s.group}</span></div>
+              <h4>{s.title}</h4>
+              <p>{s.why}</p>
+              <CodeSnippet file={s.file} lines={s.code.map(([n, text, hit]) => ({ n, text, hit }))} />
+              <div className="fixline"><b>Fix.</b> {s.fix}</div>
             </article>
           ))}
         </div>
       </section>
 
-      <section id="map" className="lsec">
-        <div className="reveal map-head">
-          <span className="eyebrow">Blast radius</span>
-          <h2 className="h2">See what else breaks <span className="gradient-text">before it breaks</span></h2>
-          <p className="lead">
-            Shipgate links features that share files, database tables and API calls. When one has a critical issue, you see
-            every feature likely to fail with it, how likely, and why.
-          </p>
+      <section id="map" className="section">
+        <div className="center-head">
+          <h2 className="h2 reveal">See what else breaks.<br />Before it breaks.</h2>
+          <p className="lead reveal d1">Choose a feature. Shipgate shows every feature likely to fail with it, how likely, and why.</p>
         </div>
-        <div className="reveal delay-1"><MapDemo /></div>
+        <div className="wrap reveal d1"><MapDemo /></div>
       </section>
 
-      <section className="lsec split reverse">
-        <div className="reveal delay-1"><PlanDemo /></div>
-        <div className="reveal">
-          <span className="eyebrow">Fix plan</span>
-          <h2 className="h2">Not a wall of warnings. <span className="gradient-text">A to-do list.</span></h2>
-          <p className="lead">
-            Findings are weighed by severity, by how much the feature matters to your business, and by how long the fix takes.
-            You get three buckets and the score you will reach after the first three fixes.
-          </p>
+      <section id="models" className="section black">
+        <div className="center-head">
+          <h2 className="h2 reveal">Rules you can trust.<br />Models that learn.</h2>
+          <p className="lead reveal d1">Three AI models sit beside the rules. Each one replaces a rule only after it beats that rule on data it has never seen.</p>
+        </div>
+        <div className="wrap stats-row reveal d1">
+          <div><b>300</b><span>real web-app repos in the training corpus</span></div>
+          <div><b>63k</b><span>feature pairs labelled from bug-fix history</span></div>
+          <div><b>5,227</b><span>code samples judged by a code LLM</span></div>
+          <div><b>100%</b><span>of planted issues found in our benchmark</span></div>
         </div>
       </section>
 
-      <section id="how" className="lsec">
-        <div className="lsec-head reveal">
-          <span className="eyebrow">How it works</span>
-          <h2 className="h2">From repo to verdict in four steps</h2>
-        </div>
-        <ol className="steps-line">
-          {STEPS.map(([t, d], i) => (
-            <li key={t} className={`reveal delay-${i % 3}`}>
-              <span className="step-num">{i + 1}</span>
-              <h3 className="ftitle">{t}</h3>
-              <p className="muted">{d}</p>
-            </li>
-          ))}
-        </ol>
-        <div className="ci glass reveal">
-          <div>
-            <span className="eyebrow">CI gate</span>
-            <h3 className="ftitle">One step in your pipeline</h3>
-            <p className="muted">The step sends the branch to Shipgate and fails the build when your policy says so.</p>
-          </div>
-          <pre className="mono">{`- name: Shipgate
-  run: |
-    curl -fsS -X POST "$SHIPGATE_URL/api/ci/scans" \\
-      -H "Authorization: Bearer $SHIPGATE_TOKEN" \\
-      -d '{"git_ref": "\${{ github.head_ref }}"}'`}</pre>
-        </div>
-      </section>
-
-      <section id="about" className="lsec split">
-        <div className="reveal">
-          <span className="eyebrow">About</span>
-          <h2 className="h2">Why Shipgate exists</h2>
-          <p className="lead">
-            AI app builders make it possible to go from idea to a working product in an afternoon. The code they write works,
-            but it often ships with the same gaps: keys in the repo, routes anyone can call, tables open to the world.
-          </p>
-          <p className="muted">
-            Shipgate is the checkpoint between "it works" and "it's live". It is written for founders and small teams
-            who move fast and do not have a security engineer, so every finding comes with why it matters, how it is attacked,
-            and the exact fix. It is an independent project, built for an internship evaluation, and is not affiliated with
-            any app-building platform.
-          </p>
-        </div>
-        <div className="faq reveal delay-1">
-          {FAQ.map(([q, a], i) => (
-            <div key={q} className={`faq-item glass ${open === i ? "open" : ""}`}>
-              <button aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>
-                {q} <span aria-hidden>{open === i ? "−" : "+"}</span>
-              </button>
-              {open === i && <p className="muted">{a}</p>}
+      <section id="compare" className="section tile">
+        <div className="center-head"><h2 className="h2 reveal">Which check is right for you?</h2></div>
+        <div className="wrap compare reveal d1">
+          {([
+            ["doc", "Code scan", "Any GitHub repo, on demand.", [["Reads", "The source code"], ["Takes", "About a minute"], ["Gives", "Grades, findings, fix plan"], ["Best for", "Before a launch"]]],
+            ["globe", "Live check", "Your preview URL, once you prove you own it.", [["Reads", "Real pages and APIs"], ["Takes", "Under a minute"], ["Gives", "Status and speed per page"], ["Best for", "Catching runtime errors"]]],
+            ["gate", "CI gate", "Every pull request, automatically.", [["Reads", "The branch being merged"], ["Takes", "One pipeline step"], ["Gives", "Pass or block"], ["Best for", "Keeping it fixed"]]],
+          ] as const).map(([ic, name, sub, rows]) => (
+            <div key={name}>
+              <span className="ic"><Icon name={ic} /></span>
+              <h3>{name}</h3>
+              <div className="price">{sub}</div>
+              <ul>
+                {rows.map(([k, v]) => <li key={k}><span className="v">{v}</span>{k}</li>)}
+              </ul>
             </div>
           ))}
         </div>
       </section>
 
-      <section className="cta reveal">
-        <h2 className="h2">Find out if your app is ready <span className="gradient-text">in a minute</span></h2>
-        <button className="primary lg" onClick={start}>{signedIn ? "Open dashboard" : "Create a free account"} →</button>
+      <section id="about" className="section">
+        <div className="wrap about">
+          <div className="reveal">
+            <h2 className="h2">About Shipgate.</h2>
+            <p>AI app builders take an idea to a working product in an afternoon. The code works, but it often ships with the same gaps: keys in the repo, routes anyone can call, tables open to the world.</p>
+            <p>Shipgate is the checkpoint between "it works" and "it's live". It is written for founders and small teams, so every finding comes with why it matters and the exact fix.</p>
+            <p className="muted small">An independent project built for an internship evaluation. Not affiliated with any app-building platform.</p>
+          </div>
+          <div className="faq reveal d1">
+            {FAQ.map(([q, a], i) => (
+              <div key={q} className={`faq-item ${open === i ? "open" : ""}`}>
+                <button aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>{q}<span aria-hidden>+</span></button>
+                {open === i && <p>{a}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="center-head" style={{ marginTop: "5rem", marginBottom: 0 }}>
+          <h2 className="h2 reveal">Ready when you are.</h2>
+          <div className="ctas reveal d1">
+            <button className="primary lg" onClick={start}>{signedIn ? "Open dashboard" : "Create a free account"}</button>
+            {!signedIn && <a className="more" href="/login" onClick={(e) => { e.preventDefault(); navigate("/login"); }}>Sign in</a>}
+          </div>
+        </div>
       </section>
 
       <footer className="lfoot">
-        <span className="brand small"><Logo size={20} /> Shipgate</span>
-        <span className="muted small">Grades for security, quality and deployment readiness.</span>
+        <div className="wrap">
+          <p>Shipgate grades AI-built web apps on security, code quality and deployment readiness. Secret values are masked before anything is stored.</p>
+          <div className="cols">
+            <div><h5>Product</h5><a href="#bento" onClick={go("bento")}>Features</a><a href="#walk" onClick={go("walk")}>How it works</a><a href="#compare" onClick={go("compare")}>Scan types</a></div>
+            <div><h5>Understand</h5><a href="#findings" onClick={go("findings")}>Example findings</a><a href="#map" onClick={go("map")}>Blast radius</a><a href="#models" onClick={go("models")}>AI models</a></div>
+            <div><h5>Account</h5><a href="/signup" onClick={(e) => { e.preventDefault(); navigate("/signup"); }}>Create account</a><a href="/login" onClick={(e) => { e.preventDefault(); navigate("/login"); }}>Sign in</a></div>
+            <div><h5>About</h5><a href="#about" onClick={go("about")}>Why Shipgate</a><a href="https://github.com/nandinibhagwat/EmergentProject" target="_blank" rel="noreferrer">Source on GitHub</a></div>
+          </div>
+          <p>Shipgate · an independent project</p>
+        </div>
       </footer>
     </div>
   );

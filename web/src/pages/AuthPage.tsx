@@ -26,9 +26,6 @@ export default function AuthPage({ onSignedIn, initialMode = "login" }: { onSign
 
   return (
     <main className="auth">
-      <div className="orbs" aria-hidden>
-        <span className="orb o1" /><span className="orb o2" /><span className="orb o3" />
-      </div>
       <Link to="/about" className="auth-back">← About Shipgate</Link>
       <div className="card auth-card">
         <div className="brand">
