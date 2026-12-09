@@ -264,13 +264,26 @@ def checks_to_findings(checks: list[CheckResult]) -> list[Finding]:
                 f"deploy-{c.key}",
                 "deploy",
                 "high" if c.gate else ("medium" if c.weight >= 8 else "low"),
-                c.label + " missing",
+                FAIL_TITLES.get(c.key, c.label + " missing"),
                 c.detail,
                 FIXES.get(c.key, "See the deployment checklist."),
             )
         )
     return out
 
+
+FAIL_TITLES = {
+    "build_config": "No build or start configuration",
+    "parses": "Some code or config files do not parse",
+    "env_documented": "Environment variables are not documented",
+    "health_route": "No health check endpoint",
+    "migrations": "Database migrations are not in the repo",
+    "deploy_config": "No hosting configuration (Dockerfile, render.yaml, vercel.json...)",
+    "error_handling": "No central error handler",
+    "runtime_pinned": "Runtime version is not pinned",
+    "rate_limit": "Login is not rate limited",
+    "security_headers": "No security headers middleware",
+}
 
 FIXES = {
     "build_config": "Add build and start scripts to package.json, or an entry point / Dockerfile.",

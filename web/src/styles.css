@@ -190,3 +190,4 @@ label.inline input { width: 5rem; }
   .pair { grid-template-columns: 1fr; }
   .feature-stats { grid-template-columns: 1fr 1fr 1fr; }
 }
+.grid-form input { min-width: 0; }

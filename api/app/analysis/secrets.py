@@ -1,9 +1,12 @@
 """Leaked secret detection: known key formats, generic assignments with high entropy,
 committed .env files and secrets that end up in the browser bundle."""
 
+import json
 import math
+import os
 import re
 from collections.abc import Callable
+from functools import lru_cache
 
 from app.analysis.model import Finding
 from app.analysis.repo import Repo, is_client_file, line_of
@@ -126,12 +129,53 @@ def _is_test_path(path: str) -> bool:
 SecretScorer = Callable[[str, str, str], float]
 
 
+SECRET_NAME = re.compile(
+    r"(?i)(secret|token|passw|pwd|api_?key|private|credential|auth|signing|salt)"
+)
+TEST_CONTEXT = re.compile(r"(?i)(test|mock|fake|dummy|example|sample|fixture|describe\(|it\()")
+
+
+def secret_features(name: str, value: str, context: str) -> dict[str, float]:
+    """Features of a candidate name=value pair, shared by training (ml/) and serving."""
+    return {
+        "entropy": min(entropy(value), 6.0) / 6.0,
+        "length": min(len(value), 80) / 80,
+        "has_digit": float(bool(re.search(r"\d", value))),
+        "has_upper": float(bool(re.search(r"[A-Z]", value))),
+        "has_symbol": float(bool(re.search(r"[^A-Za-z0-9]", value))),
+        "plain_words": float(bool(re.fullmatch(r"[a-z]+([_ -][a-z]+)*", value))),
+        "placeholder": float(bool(PLACEHOLDER.search(value))),
+        "secret_name": float(bool(SECRET_NAME.search(name))),
+        "public_name": float(bool(PUBLIC_ENV_PREFIX.match(name.upper()))),
+        "test_context": float(bool(TEST_CONTEXT.search(context))),
+        "url_like": float(value.startswith(("http://", "https://", "/"))),
+        "hex_only": float(bool(re.fullmatch(r"[0-9a-fA-F]+", value))),
+    }
+
+
+@lru_cache
+def _secret_model(path: str | None) -> dict | None:
+    if not path or not os.path.isfile(path):
+        return None
+    with open(path) as fh:
+        return json.load(fh)
+
+
+def trained_score(model: dict, name: str, value: str, context: str) -> float:
+    feats = secret_features(name, value, context)
+    z = model.get("bias", 0.0) + sum(model["weights"].get(k, 0.0) * v for k, v in feats.items())
+    return 1 / (1 + math.exp(-z))
+
+
 def heuristic_score(name: str, value: str, context: str) -> float:
     """Probability that a generic name=value pair is a real secret.
 
-    Replaceable by the fine-tuned classifier (see ml/secret_classifier) through
-    `scan_secrets(scorer=...)`.
+    When SECRET_MODEL_PATH points to a model trained by ml/secrets (a logistic
+    model distilled from an LLM labeller), that model decides instead.
     """
+    model = _secret_model(os.environ.get("SECRET_MODEL_PATH"))
+    if model is not None:
+        return trained_score(model, name, value, context)
     if PLACEHOLDER.search(value) or value.lower() in {"true", "false", "none", "null"}:
         return 0.05
     if re.fullmatch(r"[a-z]+([_-][a-z]+)*", value):  # plain words: an identifier, not a secret

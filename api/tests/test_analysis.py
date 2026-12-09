@@ -175,3 +175,32 @@ def test_generated_playwright_suite(leaky):
     assert "@playwright/test" in suite
     assert "preview.example.com" in suite
     assert "/checkout" in suite
+
+
+def test_trained_models_are_loaded_from_json(tmp_path, monkeypatch):
+    from app.analysis import impact, importance, secrets
+
+    sec = tmp_path / "secret.json"
+    sec.write_text(json.dumps({"bias": -10.0, "weights": {}}))
+    monkeypatch.setenv("SECRET_MODEL_PATH", str(sec))
+    secrets._secret_model.cache_clear()
+    assert secrets.heuristic_score("API_KEY", "a8F3kL9qZ2xW7vB1nM4p", "") < 0.01
+
+    imp = tmp_path / "impact.json"
+    imp.write_text(json.dumps({"bias": 5.0, "weights": {}}))
+    monkeypatch.setenv("IMPACT_MODEL_PATH", str(imp))
+    impact._trained_weights.cache_clear()
+    w = tmp_path / "importance.json"
+    w.write_text(
+        json.dumps({"weights": {"criticality": 1, "reach": 0, "blast": 0, "sensitivity": 0}})
+    )
+    monkeypatch.setenv("IMPORTANCE_MODEL_PATH", str(w))
+    importance._weights.cache_clear()
+    try:
+        report = build_report(Repo.from_dict(leaky_app()))
+        order = next(f for f in report["features"] if f["key"] == "order")
+        assert order["importance"] == 95.0
+        assert all(i["probability"] >= 0.98 for i in order["impact"] if len(i["path"]) == 2)
+    finally:
+        for fn in (secrets._secret_model, impact._trained_weights, importance._weights):
+            fn.cache_clear()

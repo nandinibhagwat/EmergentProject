@@ -5,15 +5,16 @@ type Edge = { source: string; target: string; weight: number; reasons: string[] 
 const COLORS = { ok: "#1f7a4d", at_risk: "#b7791f", broken: "#b42318" } as const;
 
 export default function FeatureGraph({ features, edges, selected, onSelect }: { features: Feature[]; edges: Edge[]; selected: string | null; onSelect: (k: string) => void }) {
-  const W = 640;
-  const H = Math.max(300, Math.min(480, 120 + features.length * 22));
+  const W = 760;
+  const H = features.length <= 3 ? 260 : 420;
   const cx = W / 2;
   const cy = H / 2;
-  const R = Math.min(cx, cy) - 60;
+  const rx = cx - 110;
+  const ry = cy - 60;
   const pos = new Map(
     features.map((f, i) => {
       const a = (2 * Math.PI * i) / features.length - Math.PI / 2;
-      return [f.key, { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a) }];
+      return [f.key, { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) }];
     }),
   );
   const sel = features.find((f) => f.key === selected);
@@ -23,7 +24,7 @@ export default function FeatureGraph({ features, edges, selected, onSelect }: { 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="graph" role="img" aria-label="Feature dependency graph">
       <defs>
-        <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
           <path d="M 0 0 L 10 5 L 0 10 z" fill="#8a958f" />
         </marker>
       </defs>
@@ -33,15 +34,16 @@ export default function FeatureGraph({ features, edges, selected, onSelect }: { 
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const len = Math.hypot(dx, dy) || 1;
-        const r = 20;
+        const ra = 14 + (features.find((f) => f.key === e.source)!.importance / 100) * 12;
+        const rb = 14 + (features.find((f) => f.key === e.target)!.importance / 100) * 12;
         const hot = selected && (e.source === selected || impacted.has(e.source)) && impacted.has(e.target);
         return (
           <line
             key={`${e.source}-${e.target}`}
-            x1={a.x + (dx / len) * r}
-            y1={a.y + (dy / len) * r}
-            x2={b.x - (dx / len) * (r + 4)}
-            y2={b.y - (dy / len) * (r + 4)}
+            x1={a.x + (dx / len) * ra}
+            y1={a.y + (dy / len) * ra}
+            x2={b.x - (dx / len) * (rb + 3)}
+            y2={b.y - (dy / len) * (rb + 3)}
             stroke={hot ? "#b42318" : "#b8c2bc"}
             strokeWidth={1 + e.weight * 4}
             strokeOpacity={selected && !hot ? 0.35 : 0.9}
@@ -54,14 +56,14 @@ export default function FeatureGraph({ features, edges, selected, onSelect }: { 
       {features.map((f) => {
         const p = pos.get(f.key)!;
         const prob = impacted.get(f.key);
-        const r = 12 + (f.importance / 100) * 12;
+        const r = 14 + (f.importance / 100) * 12;
         return (
           <g key={f.key} className="node" transform={`translate(${p.x},${p.y})`} onClick={() => onSelect(f.key)} style={{ cursor: "pointer" }}>
             {prob !== undefined && <circle r={r + 6} fill="none" stroke="#b42318" strokeDasharray="3 3" strokeOpacity={0.4 + prob * 0.6} />}
             <circle r={r} fill={COLORS[f.status]} stroke={f.key === selected ? "#17211b" : "#fff"} strokeWidth={f.key === selected ? 3 : 2} />
-            <text y={r + 15} textAnchor="middle" fontSize="12" fill="#17211b">{f.name}</text>
+            <text y={r + 16} textAnchor="middle" fontSize="13" fontWeight="500" fill="#17211b">{f.name}</text>
             {prob !== undefined && (
-              <text y={-r - 6} textAnchor="middle" fontSize="11" fontWeight="600" fill="#b42318">{Math.round(prob * 100)}%</text>
+              <text y={-r - 7} textAnchor="middle" fontSize="12" fontWeight="600" fill="#b42318">{Math.round(prob * 100)}%</text>
             )}
             <title>{`${f.name}: ${f.status.replace("_", " ")}, importance ${Math.round(f.importance)}`}</title>
           </g>

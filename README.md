@@ -1,41 +1,63 @@
 # Shipgate
 
-Shipgate is an AI agent that grades web apps built by AI app builders before they ship. It scores **security**, **code quality** and **deployment readiness**, and when a feature breaks it tells you which related features are likely to break too, how important the broken feature is, and what to fix first.
+Shipgate is an AI agent that checks a web app before it ships, the way a senior
+engineer would review an app built with an AI app builder. Point it at a GitHub
+repository (and optionally a deployed preview) and it:
 
-> Status: **Phase 1 of 7**. Accounts, teams, projects, tenant isolation, the hardened crawler and the deploy pipeline are done. Scanning and grading come next.
+- **grades** the app on **security**, **code quality** and **deployment readiness** (A to F, 0 to 100);
+- finds the vulnerabilities AI-built apps keep shipping with: leaked keys, open Supabase tables, routes without a login check, SQL injection, plain-text passwords, unsigned payment webhooks, vulnerable packages;
+- **maps the app's features** (checkout, orders, auth, admin...) and, when one is broken or at risk, says **which other features are likely to break with it** and why ("Checkout calls the Order API", 72%);
+- scores **how important** each feature is, so you know whether a broken one is worth your time;
+- turns all of it into a **fix plan**: fix now, fix soon, safe to skip;
+- acts as a **deploy gate** in CI: block the merge when the app gets worse.
 
-## What works today
+## What is in the box
 
-- Sign up and sign in with email and password (Argon2id hashing, signed HttpOnly session cookie, CSRF protection, login rate limiting, "sign out everywhere").
-- Teams with owner, admin and member roles; every new user gets a personal team.
-- Projects: a GitHub repo plus an optional preview URL, per team.
-- **Tenant isolation enforced by the database**: Postgres row-level security means one team can never read or change another team's data, even if an API query forgets a filter.
-- A live-site crawler (ported from SitePulse) with an SSRF guard, TLS verification and hard limits. It will feed the scanner in phase 3.
+| Area | What it does |
+| --- | --- |
+| Static scan | Secrets (provider key formats, entropy, Supabase service-role JWTs, public env vars), route extraction for Express, Next.js, React Router, FastAPI and Flask with auth detection, IDOR and unsigned-webhook checks, 25 risky-code rules, OSV dependency checks, Supabase RLS and Firebase rules, quality metrics, 15 deploy-readiness checks |
+| Feature graph | Features from routes and pages; edges from API calls, shared tables, shared code and same-file definitions; noisy-OR impact prediction over two hops |
+| Importance and priority | Criticality, reach, blast radius and data sensitivity; priority = importance x severity x confidence / sqrt(effort) |
+| Live checks | On a preview URL you prove you own (`/.well-known/shipgate-verify.txt`): per-feature crawl, security headers and cookies, unauthenticated requests to sensitive APIs, secrets in the shipped JavaScript, Supabase tables readable with the public key. Read-only GET requests behind an SSRF guard |
+| Gate and history | Each scan is compared with the previous one (new, fixed, feature regressions); a per-project policy decides pass or block; CI tokens and a ready-made GitHub Actions workflow |
+| Learning | "Which feature matters more?" pairs in the app train the importance weights; `ml/` trains the impact and secret models on GPUs and exports tiny JSON models |
+| Generated tests | A Playwright smoke suite per scan, one test per feature |
 
 ## Architecture
 
 ```
-Browser ──HTTPS──▶ FastAPI app ──▶ Postgres (row-level security per team)
-                    │  serves the React web app from the same origin
-                    └─ scanner/ (crawler today; static and dynamic checks next)
+                         ┌───────────────────────── one Docker image ─────────────────────────┐
+Browser ──HTTPS──▶ FastAPI ─┬─ auth, teams, projects, scans API (cookie + CSRF)                  │
+CI job ──Bearer──▶          ├─ /api/ci (project token)                                           │
+                            ├─ React app (same origin, strict CSP)                               │
+                            └─ scan workers ──claim (SKIP LOCKED)──┐                             │
+                         └──────────────────────────────────────────┼─────────────────────────────┘
+                                                                    ▼
+      GitHub tarball ─▶ static engine ─▶ feature graph ─▶ impact + importance ─▶ grades, fix plan
+      preview URL ────▶ live checks (verified owner only)  ─┘        │
+      OSV.dev ────────▶ dependency advisories                        ▼
+                                                     Postgres 16 (row-level security per team)
 ```
 
 | Part | Tech |
 | --- | --- |
 | API | Python 3.13, FastAPI, SQLAlchemy 2, Alembic, psycopg 3 |
 | Web | React 19, TypeScript, Vite |
-| Database | Postgres 16 with row-level security |
+| Database | Postgres 16 with row-level security; also the scan queue |
+| Models | scikit-learn and a Qwen2.5-Coder teacher on GPU for training; JSON weights at serve time |
 | Deploy | One Docker image on Render; Postgres on Neon |
-| CI | GitHub Actions: ruff, pytest against real Postgres, pip-audit, npm audit, gitleaks, Docker build |
+| CI | GitHub Actions: ruff, pytest against real Postgres, engine benchmark, pip-audit, npm audit, gitleaks, Docker build |
+
+Code map: `api/app/analysis/` is the engine (one module per check family, `report.py` puts a report together), `api/app/scans/` downloads repos and runs the queue, `api/app/routers/` is the HTTP API, `web/src/pages/` is the UI, `examples/` holds benchmark apps, `ml/` holds training.
 
 ### How tenant isolation works
 
 1. Tables belong to the migration (owner) role.
 2. At runtime every database connection switches to `shipgate_app`, a role that does not own the tables and cannot bypass row-level security.
 3. Each request's transaction records the signed-in user in `app.user_id`.
-4. Policies only expose rows of teams that user belongs to. Sign-up, login and team creation, which need to see rows first, go through small `SECURITY DEFINER` functions that check their own rules.
+4. Policies only expose rows of teams that user belongs to. Sign-up, login, team creation, claiming a queued scan and resolving a CI token go through small `SECURITY DEFINER` functions that check their own rules.
 
-Tests prove it: `api/tests/test_isolation.py` queries the database directly as another user with no filter and gets nothing back.
+Tests prove it: `api/tests/test_isolation.py` and `test_scans.py` query as another user and get nothing back.
 
 ## Run locally
 
@@ -56,7 +78,7 @@ Needs Python 3.13, Node 22 and Postgres 16.
 psql -U postgres -c "CREATE ROLE shipgate_owner LOGIN PASSWORD 'change-me' CREATEROLE"
 psql -U postgres -c "CREATE DATABASE shipgate OWNER shipgate_owner"
 
-# 2. API
+# 2. API (scan workers start inside it)
 cd api
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
@@ -68,34 +90,47 @@ uvicorn app.main:app --reload  # http://localhost:8000/api/docs
 cd web && npm ci && npm run dev  # http://localhost:5173, proxies /api to :8000
 ```
 
-### Tests
+Try it: add the project `https://github.com/nandinibhagwat/EmergentProject/tree/main/examples/leaky-shop` and press **Run scan**.
+
+### Tests and benchmark
 
 ```bash
 cd api
-# Uses DATABASE_URL, default postgresql+psycopg://shipgate_owner:shipgate@localhost:5432/shipgate_test
-pytest
+pytest                               # needs DATABASE_URL to an empty database owned by a non-superuser
 ruff check . && ruff format --check .
+python ../examples/evaluate.py       # precision/recall and impact checks on the benchmark apps
 ```
 
 ## Deploy
 
 1. Create a free Postgres database on [Neon](https://neon.tech) and copy its connection string.
 2. On [Render](https://render.com), create a Blueprint from this repo (it reads `render.yaml`).
-3. Set `DATABASE_URL` to the Neon string and `ALLOWED_HOSTS` to your Render hostname. Render generates `SECRET_KEY`.
+3. Set `DATABASE_URL` (Neon), `ALLOWED_HOSTS` and `PUBLIC_BASE_URL` (your Render hostname). Render generates `SECRET_KEY`. `GITHUB_TOKEN` is optional.
 4. Each push to `main` redeploys. Migrations run on start.
+
+Scan workers run inside the web process. On Render's free plan the service sleeps when idle; scans queued meanwhile start when it wakes, and a scan cut off mid-run is retried once. To scale out, set `RUN_WORKER=false` on the web service and run `python -m app.scans.worker` as a background worker.
+
+## Use it in CI
+
+Create a token under **Project → CI integration**, add it to your repository as `SHIPGATE_TOKEN`, and paste the workflow shown there. The job starts a scan of the pushed branch, waits for it and fails when the deploy gate blocks.
+
+```bash
+curl -X POST $SHIPGATE/api/ci/scans -H "Authorization: Bearer $SHIPGATE_TOKEN" -d '{"git_ref":"main"}'
+curl $SHIPGATE/api/ci/scans/<id> -H "Authorization: Bearer $SHIPGATE_TOKEN"   # status, grade, verdict, reasons
+```
 
 ## Security
 
 See [SECURITY.md](SECURITY.md) for the controls in place and how to report a problem.
 
-## Roadmap
+## Status
 
 | Phase | Output |
 | --- | --- |
-| 1. Skeleton (done) | Auth, teams, projects, row-level security, CI, deploy |
-| 2. Static scan | Sandboxed repo scan: secrets, routes without auth, vulnerable dependencies, deploy-readiness checks, first report card |
-| 3. Features and tests | Feature map, generated Playwright tests, live probes, per-feature grades |
-| 4. Models | Fine-tuned secret and vulnerability classifiers; correlated-break predictor trained on mutation data |
-| 5. Importance | Feature importance ranking and fix-priority lists |
-| 6. Gate | GitHub pull request checks and regression re-runs |
-| 7. Evaluation | Metrics against baselines, demo |
+| 1. Skeleton | Auth, teams, projects, row-level security, CI, deploy — done |
+| 2. Static scan | Secrets, routes and auth, risky code, dependencies, data rules, quality, deploy checks, grades — done |
+| 3. Features and tests | Feature map, per-feature grades, live probes, generated Playwright tests — done |
+| 4. Models | Impact, secret and importance training pipelines with JSON export — done; GPU training run pending |
+| 5. Importance | Importance ranking, fix plan, labelling in the app — done |
+| 6. Gate | Scan history, diff, gate policy, CI tokens and endpoint — done |
+| 7. Evaluation | Benchmark apps and evaluation script in CI — done; larger corpus pending |

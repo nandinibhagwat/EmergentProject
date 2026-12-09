@@ -16,3 +16,11 @@ services:
         generateValue: true
       - key: ALLOWED_HOSTS
         sync: false # e.g. shipgate.onrender.com
+      - key: PUBLIC_BASE_URL
+        sync: false # e.g. https://shipgate.onrender.com
+      - key: GITHUB_TOKEN
+        sync: false # optional, read-only token: private repos and higher rate limits
+      - key: RUN_WORKER
+        value: "true" # scan workers run inside the web process
+      - key: WORKER_THREADS
+        value: "2"

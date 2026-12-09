@@ -404,10 +404,21 @@ def _edges(features: dict[str, Feature], file_owner: dict[str, list[str]]) -> li
 
 def assign_findings(graph: FeatureGraph, findings: list, repo: Repo) -> None:
     """Attach each finding to the feature that owns its file and line."""
+    table_owner: dict[str, list[str]] = defaultdict(list)
+    for key, feat in graph.features.items():
+        for t in feat.tables:
+            table_owner[t].append(key)
     for f in findings:
         if not f.file:
             continue
         owners = graph.file_owner.get(f.file, [])
+        if not owners and f.file.endswith(".sql"):
+            # A database rule about one table belongs to the features using that table.
+            m = re.search(r"\b(?:Table|on)\s+(?:public\.)?(\w+)", f.title)
+            users = table_owner.get(m.group(1).lower(), []) if m else []
+            if users:
+                f.feature = max(users, key=lambda k: len(graph.features[k].routes))
+            continue
         if len(owners) == 1:
             f.feature = owners[0]
         elif owners:

@@ -1,0 +1,6 @@
+# Training only: the web app never imports these. Models are exported as small
+# JSON files that the API loads without any ML library.
+numpy==2.2.1
+scikit-learn==1.6.1
+httpx==0.28.1
+# LLM labelling of secret candidates (GPU). Install with: pip install -r requirements-gpu.txt
