@@ -11,6 +11,7 @@ from app.analysis.impact import predict_impact
 from app.analysis.importance import feature_importance, prioritise
 from app.analysis.live import LiveResult
 from app.analysis.model import SEVERITY_ORDER
+from app.analysis.models import engines
 from app.analysis.pipeline import dedupe, run_static
 from app.analysis.repo import Repo
 
@@ -158,6 +159,7 @@ def build_report(
         "routes": [asdict(r) for r in static.routes],
         "metrics": static.metrics,
         "priorities": priorities,
+        "engine": engines(),
         "live": None
         if live is None
         else {

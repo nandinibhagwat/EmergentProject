@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from app.analysis.features import Edge, FeatureGraph
+from app.analysis.models import model_path
 
 
 @dataclass
@@ -48,7 +49,7 @@ def _trained_weights(path: str | None) -> dict | None:
 
 
 def edge_probability(edge: Edge) -> float:
-    model = _trained_weights(os.environ.get("IMPACT_MODEL_PATH"))
+    model = _trained_weights(model_path("impact"))
     if model is None:
         return edge.weight
     z = model.get("bias", 0.0) + sum(

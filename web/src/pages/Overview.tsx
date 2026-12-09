@@ -124,6 +124,17 @@ export default function Overview({ report: r }: { report: Report }) {
         )}
       </section>
 
+      {r.engine && (
+        <div className="engines small">
+          <span className="muted">How this was decided:</span>
+          {([["secret", "Secret detection"], ["impact", "What breaks together"], ["importance", "Feature importance"]] as const).map(([k, label]) => (
+            <span key={k} className={`tag ${r.engine![k] === "model" ? "owasp" : ""}`}>
+              {label}: {r.engine![k] === "model" ? "trained AI model" : "fallback rules"}
+            </span>
+          ))}
+        </div>
+      )}
+
       <div className="viz-grid">
         <section className="card">
           <h2>Issues by severity</h2>

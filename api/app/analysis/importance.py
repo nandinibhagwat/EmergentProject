@@ -17,6 +17,7 @@ from functools import lru_cache
 from app.analysis.features import Feature, FeatureGraph
 from app.analysis.impact import blast_radius
 from app.analysis.model import SEVERITY_ORDER, Finding
+from app.analysis.models import model_path
 
 CRITICALITY = [
     (
@@ -94,7 +95,7 @@ def feature_importance(graph: FeatureGraph, key: str) -> Importance:
         "blast": round(blast, 3),
         "sensitivity": round(sens, 3),
     }
-    w = _weights(os.environ.get("IMPORTANCE_MODEL_PATH"))
+    w = _weights(model_path("importance"))
     score = 100 * sum(w[k] * v for k, v in signals.items()) / sum(w.values())
     reasons = [why]
     if blast >= 0.3:

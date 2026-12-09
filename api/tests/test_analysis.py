@@ -55,6 +55,17 @@ def test_secrets_never_leak_into_report(leaky):
     assert redact(FAKE_STRIPE).startswith("sk_t")
 
 
+def test_engine_falls_back_to_rules_without_model_files(tmp_path, monkeypatch):
+    from app.analysis import models
+
+    monkeypatch.setattr(models, "MODELS_DIR", tmp_path)
+    for env, _ in models.MODELS.values():
+        monkeypatch.delenv(env, raising=False)
+    assert models.engines() == {"secret": "rules", "impact": "rules", "importance": "rules"}
+    (tmp_path / "secret.json").write_text("{}")
+    assert models.engines()["secret"] == "model"
+
+
 def test_grades(leaky, clean):
     assert leaky["scores"]["grade"] == "F"
     assert leaky["scores"]["security"] < 40
@@ -201,6 +212,7 @@ def test_trained_models_are_loaded_from_json(tmp_path, monkeypatch):
         order = next(f for f in report["features"] if f["key"] == "order")
         assert order["importance"] == 95.0
         assert all(i["probability"] >= 0.98 for i in order["impact"] if len(i["path"]) == 2)
+        assert report["engine"] == {"secret": "model", "impact": "model", "importance": "model"}
     finally:
         for fn in (secrets._secret_model, impact._trained_weights, importance._weights):
             fn.cache_clear()

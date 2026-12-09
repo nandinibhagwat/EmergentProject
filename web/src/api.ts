@@ -115,6 +115,7 @@ export type Report = {
   routes: { method: string; path: string; file: string; line: number; framework: string; has_auth: boolean; kind: string }[];
   metrics: Record<string, number | string | null>;
   priorities: Priority[];
+  engine?: Record<"secret" | "impact" | "importance", "model" | "rules">;
   live: { reachable: boolean; pass_rate: number | null; pages: { url: string; status: number | null; ms: number | null; title: string | null }[] } | null;
   verdict?: { verdict: "pass" | "block"; reasons: string[] };
 };

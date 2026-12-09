@@ -9,6 +9,7 @@ from collections.abc import Callable
 from functools import lru_cache
 
 from app.analysis.model import Finding
+from app.analysis.models import model_path
 from app.analysis.repo import Repo, is_client_file, line_of
 
 # (rule id, name, pattern, severity). Group "s" is the secret value.
@@ -174,7 +175,7 @@ def heuristic_score(name: str, value: str, context: str) -> float:
     When SECRET_MODEL_PATH points to a model trained by ml/secrets (a logistic
     model distilled from an LLM labeller), that model decides instead.
     """
-    model = _secret_model(os.environ.get("SECRET_MODEL_PATH"))
+    model = _secret_model(model_path("secret"))
     if model is not None:
         return trained_score(model, name, value, context)
     if PLACEHOLDER.search(value) or value.lower() in {"true", "false", "none", "null"}:
