@@ -59,7 +59,7 @@ def test_secret_values_are_masked_but_hosts_stay():
     masked = mask_secrets("ci.yml", CI)
     assert "Hunter2Secret" not in masked and "db.acme-prod.net" in masked
     env = mask_secrets(".env", f"STRIPE_KEY={FAKE_STRIPE}\n")
-    assert "sk_live" not in env and "STRIPE_KEY=" in env
+    assert FAKE_STRIPE not in env and "STRIPE_KEY=" in env
 
 
 def test_agent_dismisses_confirms_and_never_sees_secrets():
