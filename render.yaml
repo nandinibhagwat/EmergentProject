@@ -5,6 +5,7 @@ services:
     name: shipgate
     runtime: docker
     plan: free
+    region: singapore # pick the Neon region closest to this (AWS Singapore)
     healthCheckPath: /api/health
     autoDeploy: true
     # The public hostname and URL come from Render (RENDER_EXTERNAL_HOSTNAME / _URL).
