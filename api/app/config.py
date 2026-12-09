@@ -1,0 +1,63 @@
+"""Application settings, read from environment variables (never from code)."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    env: Literal["development", "test", "production"] = "development"
+
+    # Connection string for the database owner role. Migrations run as this role;
+    # at runtime every connection drops to `app_db_role`, which is subject to
+    # row-level security.
+    database_url: str = Field(..., description="postgresql+psycopg://user:pass@host/db")
+    app_db_role: str = "shipgate_app"
+
+    # Signs session tokens. Must be long and random; generate with
+    # `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+    secret_key: str = Field(..., min_length=32)
+    session_hours: int = 12
+
+    # Hosts the app may be served on, comma separated. "*" only outside production.
+    allowed_hosts: str = "localhost,127.0.0.1,testserver"
+
+    # Login and sign-up attempts allowed per client IP per minute.
+    auth_rate_limit_per_minute: int = 10
+
+    @field_validator("database_url")
+    @classmethod
+    def _normalise_driver(cls, v: str) -> str:
+        # Hosting providers hand out postgres:// or postgresql:// URLs.
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix) :]
+        return v
+
+    @field_validator("app_db_role")
+    @classmethod
+    def _safe_role_name(cls, v: str) -> str:
+        # Used in a SET ROLE statement, so allow only a plain identifier.
+        if not v.replace("_", "").isalnum() or not v[0].isalpha():
+            raise ValueError("app_db_role must be a simple identifier")
+        return v
+
+    @property
+    def is_production(self) -> bool:
+        return self.env == "production"
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        hosts = [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
+        if self.is_production and "*" in hosts:
+            raise ValueError("ALLOWED_HOSTS may not contain '*' in production")
+        return hosts
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]

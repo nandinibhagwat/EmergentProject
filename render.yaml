@@ -1,0 +1,18 @@
+# Render Blueprint: one Docker web service. The database is external (Neon free tier
+# recommended: its owner role can create roles, which the first migration needs).
+services:
+  - type: web
+    name: shipgate
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false # paste the Neon connection string in the Render dashboard
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ALLOWED_HOSTS
+        sync: false # e.g. shipgate.onrender.com
