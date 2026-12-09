@@ -1,6 +1,7 @@
 """Shipgate API and web app entry point."""
 
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -10,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import get_settings
-from app.routers import auth, health, projects, teams
+from app.routers import auth, health, projects, scans, teams
 from app.security.middleware import CSRFMiddleware, RateLimiter, SecurityHeadersMiddleware
 
 log = logging.getLogger("shipgate")
@@ -21,7 +22,21 @@ WEB_DIST = Path(__file__).resolve().parent.parent / "web_dist"
 
 def create_app() -> FastAPI:
     settings = get_settings()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        pool = None
+        if settings.run_worker and settings.env != "test":
+            from app.scans.worker import WorkerPool
+
+            pool = WorkerPool(settings.worker_threads)
+            pool.start()
+        yield
+        if pool:
+            pool.shutdown()
+
     app = FastAPI(
+        lifespan=lifespan,
         title="Shipgate API",
         version="0.1.0",
         # Interactive docs only outside production.
@@ -36,7 +51,14 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.is_production)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
 
-    for router in (health.router, auth.router, teams.router, projects.router):
+    for router in (
+        health.router,
+        auth.router,
+        teams.router,
+        projects.router,
+        scans.router,
+        scans.ci,
+    ):
         app.include_router(router)
 
     @app.exception_handler(RequestValidationError)

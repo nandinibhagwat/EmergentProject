@@ -64,7 +64,9 @@ class CSRFMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         if request.method in _UNSAFE_METHODS and request.url.path.startswith("/api/"):
-            if request.url.path in self.EXEMPT:
+            if request.url.path.startswith("/api/ci/"):
+                pass  # bearer-token API: no cookies are accepted there, so no CSRF risk
+            elif request.url.path in self.EXEMPT:
                 ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
                 if ctype != "application/json":
                     return JSONResponse({"detail": "Expected a JSON body"}, status_code=415)

@@ -29,6 +29,15 @@ class Settings(BaseSettings):
     # Login and sign-up attempts allowed per client IP per minute.
     auth_rate_limit_per_minute: int = 10
 
+    # Scanning
+    run_worker: bool = True  # run scan workers inside the web process
+    worker_threads: int = 2
+    scan_timeout_minutes: int = 10
+    github_token: str | None = None  # optional: private repos and higher API limits
+    osv_enabled: bool = True  # check dependencies against the OSV vulnerability database
+    live_checks_enabled: bool = True
+    public_base_url: str = "http://localhost:8000"  # used in CI instructions shown to users
+
     @field_validator("database_url")
     @classmethod
     def _normalise_driver(cls, v: str) -> str:

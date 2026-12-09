@@ -1,0 +1,14 @@
+# Shipgate's tests and benchmark apps contain deliberately leaked *fake* credentials,
+# because finding them is what the scanner does. Real code is still scanned.
+title = "Shipgate gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Intentional fake secrets in scanner fixtures"
+paths = [
+  '''^api/tests/samples\.py$''',
+  '''^api/tests/test_.*\.py$''',
+  '''^examples/''',
+]

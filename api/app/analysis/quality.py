@@ -1,0 +1,198 @@
+"""Code quality metrics and findings."""
+
+import ast
+import re
+
+from app.analysis.model import Finding
+from app.analysis.repo import CODE_EXTENSIONS, Repo
+
+BRANCH_JS = re.compile(r"\b(if|for|while|case|catch)\b|&&|\|\||\?(?!\.)")
+JS_FUNC = re.compile(r"(function\s+\w+\s*\(|=>\s*\{|^\s*(async\s+)?\w+\s*\([^)]*\)\s*\{)", re.M)
+EMPTY_CATCH = re.compile(r"catch\s*(\(\s*\w*\s*\))?\s*\{\s*\}|except[^:\n]*:\s*\n\s*pass\b")
+TODO = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
+CONSOLE = re.compile(r"\bconsole\.(log|debug)\(")
+
+
+def _py_complexity(text: str) -> list[tuple[str, int, int]]:
+    """(function name, line, cyclomatic complexity) for each Python function."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return []
+    out = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            c = 1 + sum(
+                isinstance(
+                    n,
+                    (
+                        ast.If,
+                        ast.For,
+                        ast.While,
+                        ast.Try,
+                        ast.With,
+                        ast.BoolOp,
+                        ast.IfExp,
+                        ast.ExceptHandler,
+                        ast.comprehension,
+                        ast.Match,
+                    ),
+                )
+                for n in ast.walk(node)
+            )
+            out.append((node.name, node.lineno, c))
+    return out
+
+
+def analyse_quality(repo: Repo) -> tuple[list[Finding], dict]:
+    findings: list[Finding] = []
+    code_files = [(p, t) for p, t in repo.iter(*CODE_EXTENSIONS)]
+    lines = sum(t.count("\n") + 1 for _, t in code_files)
+    kloc = max(lines / 1000, 0.1)
+
+    long_files = [(p, t.count("\n") + 1) for p, t in code_files if t.count("\n") > 500]
+    complex_funcs: list[tuple[str, str, int, int]] = []
+    empty_catches = todos = console_logs = 0
+    py_syntax_errors = []
+
+    for path, text in code_files:
+        if path.endswith(".py"):
+            try:
+                ast.parse(text)
+            except SyntaxError as e:
+                py_syntax_errors.append((path, e.lineno or 1))
+            complex_funcs += [(path, n, ln, c) for n, ln, c in _py_complexity(text) if c > 15]
+        else:
+            for m in JS_FUNC.finditer(text):
+                body = text[m.end() : m.end() + 3000]
+                depth, end = 1, len(body)
+                for i, ch in enumerate(body):
+                    depth += (ch == "{") - (ch == "}")
+                    if depth == 0:
+                        end = i
+                        break
+                c = 1 + len(BRANCH_JS.findall(body[:end]))
+                if c > 20:
+                    complex_funcs.append((path, "function", text.count("\n", 0, m.start()) + 1, c))
+        empty_catches += len(EMPTY_CATCH.findall(text))
+        todos += len(TODO.findall(text))
+        console_logs += len(CONSOLE.findall(text))
+
+    for path, ln in py_syntax_errors:
+        findings.append(
+            Finding(
+                "py-syntax-error",
+                "quality",
+                "high",
+                "Python file does not parse",
+                "This file has a syntax error, so the app will crash when it is imported.",
+                "Fix the syntax error.",
+                file=path,
+                line=ln,
+            )
+        )
+    for path, n in long_files[:10]:
+        findings.append(
+            Finding(
+                "long-file",
+                "quality",
+                "low",
+                f"Very long file ({n} lines)",
+                "Large files are hard to change safely; AI edits to them often break unrelated parts.",
+                "Split it into smaller modules by feature.",
+                file=path,
+            )
+        )
+    for path, name, ln, c in sorted(complex_funcs, key=lambda x: -x[3])[:10]:
+        findings.append(
+            Finding(
+                "complex-function",
+                "quality",
+                "medium" if c > 30 else "low",
+                f"Complex function `{name}` (complexity {c})",
+                "Functions with many branches are hard to test and easy to break.",
+                "Break it into smaller functions and add tests for each branch.",
+                file=path,
+                line=ln,
+            )
+        )
+    if empty_catches:
+        findings.append(
+            Finding(
+                "empty-catch",
+                "quality",
+                "medium",
+                f"{empty_catches} errors silently swallowed",
+                "Empty catch/except blocks hide failures, so bugs show up later as wrong data.",
+                "Log the error or handle it; never leave a catch block empty.",
+            )
+        )
+    if console_logs > 20:
+        findings.append(
+            Finding(
+                "console-logs",
+                "quality",
+                "low",
+                f"{console_logs} console.log calls left in code",
+                "Debug logging leaks internal details to browser consoles and clutters logs.",
+                "Remove debug logs or use a logger with levels.",
+            )
+        )
+
+    test_files = [
+        p
+        for p in repo.files
+        if re.search(r"(^|/)(tests?|__tests__|spec)/|\.(test|spec)\.\w+$|(^|/)test_\w+\.py$", p)
+    ]
+    ts_strict = any('"strict": true' in repo.files[p] for p in repo.find("tsconfig.json"))
+    has_ts = any(p.endswith((".ts", ".tsx")) for p, _ in code_files)
+    lint_config = repo.has(
+        ".eslintrc",
+        ".eslintrc.js",
+        ".eslintrc.json",
+        ".eslintrc.cjs",
+        "eslint.config.js",
+        "eslint.config.mjs",
+        "ruff.toml",
+        ".flake8",
+        "biome.json",
+    ) or any("[tool.ruff]" in repo.files[p] for p in repo.find("pyproject.toml"))
+
+    if not test_files and lines > 300:
+        findings.append(
+            Finding(
+                "no-tests",
+                "quality",
+                "medium",
+                "No automated tests",
+                "Without tests every change, by a person or an AI agent, can break features unnoticed.",
+                "Add tests for the main user flows (sign-in, the core action, payments).",
+            )
+        )
+    if has_ts and not ts_strict:
+        findings.append(
+            Finding(
+                "ts-not-strict",
+                "quality",
+                "low",
+                "TypeScript strict mode is off",
+                "Strict mode catches null and type errors before they reach users.",
+                'Set "strict": true in tsconfig.json.',
+            )
+        )
+
+    metrics = {
+        "files": len(code_files),
+        "lines": lines,
+        "test_files": len(test_files),
+        "long_files": len(long_files),
+        "complex_functions": len(complex_funcs),
+        "empty_catches": empty_catches,
+        "todos": todos,
+        "console_logs": console_logs,
+        "typescript": has_ts,
+        "ts_strict": ts_strict,
+        "lint_config": lint_config,
+        "issues_per_kloc": round((len(complex_funcs) + empty_catches + len(long_files)) / kloc, 2),
+    }
+    return findings, metrics
