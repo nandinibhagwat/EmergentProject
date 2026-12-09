@@ -39,6 +39,9 @@ def _session_factory() -> sessionmaker[Session]:
 
 
 def _set_actor(session: Session, user_id: UUID | None) -> None:
+    # Also drop privileges per transaction: behind a transaction-mode pooler
+    # (PgBouncer, Neon's "-pooler" host) a connection-level SET ROLE could be lost.
+    session.execute(text(f'SET LOCAL ROLE "{get_settings().app_db_role}"'))
     session.execute(
         text("SELECT set_config('app.user_id', :uid, true)"),
         {"uid": str(user_id) if user_id else ""},

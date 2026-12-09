@@ -111,3 +111,15 @@ def test_project_validation(signed_up):
     assert ok.json()["repo_url"] == REPO
     dup = c.post(f"/api/teams/{team}/projects", json={"name": "a", "repo_url": REPO})
     assert dup.status_code == 409
+
+
+def test_every_transaction_runs_as_the_restricted_role():
+    from app.config import get_settings
+
+    with session_for(None) as db:
+        assert db.scalar(text("SELECT current_user")) == get_settings().app_db_role
+        # Even if the connection's role were reset (as a transaction pooler can do),
+        # the transaction itself sets the role again.
+        db.execute(text("RESET ROLE"))
+    with session_for(None) as db:
+        assert db.scalar(text("SELECT current_user")) == get_settings().app_db_role
