@@ -3,14 +3,16 @@ import { api, type Feature, type Finding, type LabelPair, type Report, type Scan
 import { Link } from "../router";
 import { ago, Grade, ScoreCard, Sev, Status, Tabs } from "../ui";
 import FeatureGraph from "./FeatureGraph";
+import { EffortBadge, FindingItem } from "./FindingItem";
+import Overview from "./Overview";
 
-type TabKey = "plan" | "features" | "findings" | "deploy" | "live" | "changes" | "teach";
+type TabKey = "overview" | "plan" | "features" | "findings" | "deploy" | "live" | "changes" | "teach";
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
 
 export default function ScanPage({ id }: { id: string }) {
   const [scan, setScan] = useState<ScanDetail | null>(null);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<TabKey>("plan");
+  const [tab, setTab] = useState<TabKey>("overview");
 
   useEffect(() => {
     let stop = false;
@@ -65,6 +67,7 @@ export default function ScanPage({ id }: { id: string }) {
   const r = scan.report;
   const diff = scan.diff && !scan.diff.baseline ? scan.diff : null;
   const tabs: [TabKey, string][] = [
+    ["overview", "Overview"],
     ["plan", "Fix plan"],
     ["features", `Features (${r.features.length})`],
     ["findings", `All findings (${r.findings.length})`],
@@ -84,9 +87,15 @@ export default function ScanPage({ id }: { id: string }) {
             {scan.commit_sha && <span className="mono">{scan.commit_sha.slice(0, 7)}</span>} {scan.git_ref && `on ${scan.git_ref}`} · {ago(scan.finished_at)} · {scan.trigger}
           </span>
         </div>
-        <a className="button" href={`/api/scans/${scan.id}/tests.spec.ts`} download={`shipgate-${scan.id.slice(0, 8)}.spec.ts`}>
-          Download smoke tests
-        </a>
+        <div className="row screen-only">
+          <a className="button" href={`/api/scans/${scan.id}/report.md`} download={`shipgate-report-${scan.id.slice(0, 8)}.md`}>
+            Report (.md)
+          </a>
+          <button type="button" onClick={() => window.print()}>Print / PDF</button>
+          <a className="button" href={`/api/scans/${scan.id}/tests.spec.ts`} download={`shipgate-${scan.id.slice(0, 8)}.spec.ts`}>
+            Smoke tests
+          </a>
+        </div>
       </div>
 
       {r.verdict && (
@@ -117,7 +126,9 @@ export default function ScanPage({ id }: { id: string }) {
         ))}
       </div>
 
+      <div className="screen-only">
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
+      {tab === "overview" && <Overview report={r} />}
       {tab === "plan" && <FixPlan report={r} />}
       {tab === "features" && <Features report={r} />}
       {tab === "findings" && <AllFindings findings={r.findings} />}
@@ -125,32 +136,19 @@ export default function ScanPage({ id }: { id: string }) {
       {tab === "live" && r.live && <Live report={r} />}
       {tab === "changes" && diff && <Changes diff={diff} />}
       {tab === "teach" && <Teach scanId={scan.id} />}
+      </div>
+      <div className="print-only">
+        <Overview report={r} />
+        <section className="card">
+          <h2>Every issue, most severe first</h2>
+          <ul className="findings">
+            {[...r.findings]
+              .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity))
+              .map((f) => <FindingItem key={f.fingerprint} f={f} startOpen />)}
+          </ul>
+        </section>
+      </div>
     </>
-  );
-}
-
-function FindingItem({ f, extra }: { f: Finding; extra?: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <li className="finding">
-      <button className="finding-head" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <Sev s={f.severity} />
-        <span className="finding-title">{f.title}</span>
-        {extra}
-        <span className="muted small">{f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : f.category}</span>
-      </button>
-      {open && (
-        <div className="finding-body">
-          <p>{f.detail}</p>
-          <p><b>Fix:</b> {f.fix}</p>
-          {f.evidence && <pre className="evidence">{f.evidence}</pre>}
-          <p className="muted small">
-            {f.rule_id}
-            {f.cwe && ` · ${f.cwe}`} · confidence {Math.round(f.confidence * 100)}%{f.feature && ` · feature: ${f.feature}`}
-          </p>
-        </div>
-      )}
-    </li>
   );
 }
 
@@ -183,9 +181,12 @@ function FixPlan({ report }: { report: Report }) {
                       key={p.finding}
                       f={f}
                       extra={
+                        <>
+                        <EffortBadge e={f.effort} />
                         <span className="muted small nowrap">
-                          {f.feature && featName[f.feature] ? `${featName[f.feature]} · ` : ""}importance {Math.round(p.importance)} · effort {"●".repeat(p.effort)}
+                          {f.feature && featName[f.feature] ? `${featName[f.feature]} · ` : ""}importance {Math.round(p.importance)}
                         </span>
+                        </>
                       }
                     />
                   );

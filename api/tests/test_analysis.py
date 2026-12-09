@@ -225,3 +225,16 @@ def test_large_and_minified_files_scan_in_linear_time(name, text):
     started = time.perf_counter()
     build_report(Repo.from_dict({name: text, "package.json": "{}"}))
     assert time.perf_counter() - started < 5, "a rule is super-linear on this input (ReDoS)"
+
+
+def test_findings_explain_themselves(leaky, clean):
+    for f in leaky["findings"]:
+        assert f["group"] and f["why"] and f["effort"] in {"S", "M", "L"}
+    sqli = next(f for f in leaky["findings"] if f["rule_id"] == "sql-injection-concat")
+    assert sqli["owasp"].startswith("A03") and sqli["attack"]
+    hit = [ln for ln in sqli["snippet"] if ln["hit"]]
+    assert len(hit) == 1 and hit[0]["n"] == sqli["line"]
+    parts = leaky["scores"]["security_parts"]
+    assert parts["Secrets"]["count"] >= 1 and parts["Secrets"]["score"] < 100
+    assert leaky["scores"]["security_after_top3"] >= leaky["scores"]["security"]
+    assert all(p["score"] == 100 for p in clean["scores"]["security_parts"].values())

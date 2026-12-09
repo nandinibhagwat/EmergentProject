@@ -1,0 +1,202 @@
+// The report's first page: a plain-language answer to "can I ship this?", then the
+// charts that explain it.
+import type { Finding, Report, Severity } from "../api";
+import { Heatmap, MeterList, RankedBars, SeverityBar } from "../charts";
+import { Sev } from "../ui";
+import { EFFORT_TEXT, EffortBadge } from "./FindingItem";
+
+const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
+
+function firstSentence(text: string | undefined) {
+  if (!text) return "";
+  const m = text.match(/^.*?[.!?](\s|$)/);
+  return (m ? m[0] : text).trim();
+}
+
+export function shipAnswer(r: Report): { tone: "pass" | "warn" | "block"; headline: string; body: string } {
+  const c = r.scores.counts;
+  const crit = c.critical ?? 0;
+  const high = c.high ?? 0;
+  const gateBlocked = r.verdict?.verdict === "block";
+  if (crit > 0 || gateBlocked)
+    return {
+      tone: "block",
+      headline: "Not yet.",
+      body:
+        crit > 0
+          ? `There ${crit === 1 ? "is 1 critical issue" : `are ${crit} critical issues`}${high ? ` and ${high} high` : ""}. Critical means someone outside your team could misuse it today, without special access.`
+          : "Your deploy gate blocks this build. The reasons are listed above.",
+    };
+  if (high > 0)
+    return {
+      tone: "warn",
+      headline: "Risky.",
+      body: `Nothing critical, but ${high} high-severity issue${high === 1 ? "" : "s"} could expose data or break under real traffic. Fix them before real users arrive.`,
+    };
+  return {
+    tone: "pass",
+    headline: "Yes.",
+    body: "No critical or high issues were found. The remaining items are worth tidying but do not block a launch.",
+  };
+}
+
+export function topFixes(r: Report) {
+  return r.priorities.filter((p) => p.bucket !== "safe_to_skip").slice(0, 3).map((p) => ({ p, f: r.findings[p.finding] }));
+}
+
+function packageRows(findings: Finding[]) {
+  return findings
+    .filter((f) => f.rule_id === "deps-vulnerable")
+    .map((f) => {
+      const m = (f.evidence ?? "").match(/^([^:]+):(.+)@([^@]+)$/);
+      const fixed = f.fix.match(/to (\S+) or later/);
+      const advisories = (f.detail.match(/Advisories: (.*?)\.?$/)?.[1] ?? "").split(", ").filter(Boolean);
+      return {
+        f,
+        ecosystem: m?.[1] ?? "",
+        name: m?.[2] ?? f.title.split(" ")[0],
+        version: m?.[3] ?? "",
+        fixed: fixed?.[1] ?? null,
+        advisories,
+      };
+    })
+    .sort((a, b) => SEVERITIES.indexOf(a.f.severity) - SEVERITIES.indexOf(b.f.severity));
+}
+
+export default function Overview({ report: r }: { report: Report }) {
+  const answer = shipAnswer(r);
+  const fixes = topFixes(r);
+  const parts = r.scores.security_parts ?? {};
+  const after = r.scores.security_after_top3;
+  const owasp = new Map<string, number>();
+  for (const f of r.findings) if (f.owasp) owasp.set(f.owasp, (owasp.get(f.owasp) ?? 0) + 1);
+  const owaspRows = [...owasp.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([label, value]) => ({ label, value }));
+  const featName = Object.fromEntries(r.features.map((f) => [f.key, f.name]));
+  const heatRows = [
+    ...r.features.filter((ft) => r.findings.some((f) => f.feature === ft.key)).map((ft) => ({ key: ft.key, label: ft.name })),
+    ...(r.findings.some((f) => !f.feature || !featName[f.feature]) ? [{ key: "", label: "Whole project" }] : []),
+  ];
+  const heatCount = (row: string, sev: string) =>
+    r.findings.filter((f) => f.severity === sev && (row ? f.feature === row : !f.feature || !featName[f.feature])).length;
+  const pkgs = packageRows(r.findings);
+  const m = r.metrics;
+  const facts: [string, string | number | null | undefined][] = [
+    ["Code files", m.files],
+    ["Lines of code", typeof m.lines === "number" ? m.lines.toLocaleString() : m.lines],
+    ["Features mapped", r.features.length],
+    ["API routes", m.routes],
+    ["Routes without a login check", m.routes_without_auth],
+    ["Test files", m.test_files],
+  ];
+
+  return (
+    <>
+      <section className={`card ship ship-${answer.tone}`}>
+        <h2>Can I ship this?</h2>
+        <p className="ship-answer">
+          <b>{answer.headline}</b> {answer.body}
+        </p>
+        {fixes.length > 0 && (
+          <>
+            <h3>Fix these {fixes.length === 1 ? "first" : `${fixes.length} first`}</h3>
+            <ol className="top-fixes">
+              {fixes.map(({ p, f }) => (
+                <li key={p.finding}>
+                  <div className="row">
+                    <Sev s={f.severity} />
+                    <b>{f.title}</b>
+                    <EffortBadge e={f.effort} />
+                  </div>
+                  <p className="small">
+                    {firstSentence(f.why)} <span className="muted">{f.feature && featName[f.feature] ? `In ${featName[f.feature]}. ` : ""}{f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : ""}</span>
+                  </p>
+                  <p className="small"><b>Fix:</b> {f.fix}</p>
+                </li>
+              ))}
+            </ol>
+            {after != null && after > r.scores.security && (
+              <p className="callout small">
+                Fixing these {fixes.length} raises the security score from <b>{Math.round(r.scores.security)}</b> to about <b>{Math.round(after)}</b>
+                {fixes.every(({ f }) => f.effort) && ` (effort: ${fixes.map(({ f }) => EFFORT_TEXT[f.effort!]).join(", ")})`}.
+              </p>
+            )}
+          </>
+        )}
+      </section>
+
+      <div className="viz-grid">
+        <section className="card">
+          <h2>Issues by severity</h2>
+          <p className="muted small">{r.findings.length} issues in total. Critical and high are the ones attackers use.</p>
+          <SeverityBar counts={r.scores.counts} />
+        </section>
+        <section className="card">
+          <h2>Security by area</h2>
+          <p className="muted small">Each area is scored out of 100 on its own. A low bar shows where the risk sits.</p>
+          <MeterList
+            rows={Object.entries(parts).map(([label, v]) => ({
+              label,
+              value: v.score,
+              note: v.count ? `${v.count} issue${v.count === 1 ? "" : "s"}` : "clean",
+            }))}
+          />
+        </section>
+      </div>
+
+      {owaspRows.length > 0 && (
+        <section className="card">
+          <h2>OWASP Top 10 categories hit</h2>
+          <p className="muted small">The OWASP Top 10 is the industry list of the most common web app risks. These are the ones this project has, by number of issues.</p>
+          <RankedBars rows={owaspRows} />
+        </section>
+      )}
+
+      {heatRows.length > 0 && (
+        <section className="card">
+          <h2>Where the problems are</h2>
+          <p className="muted small">Issues per feature and severity. Darker cells hold more issues.</p>
+          <Heatmap rows={heatRows} cols={SEVERITIES} value={heatCount} />
+        </section>
+      )}
+
+      {pkgs.length > 0 && (
+        <section className="card">
+          <h2>Vulnerable packages <span className="badge">{pkgs.length}</span></h2>
+          <p className="muted small">Dependencies with published security advisories (from the OSV database).</p>
+          <table>
+            <thead>
+              <tr><th>Package</th><th>Installed</th><th>Severity</th><th>Upgrade to</th><th>Advisories</th></tr>
+            </thead>
+            <tbody>
+              {pkgs.map((p) => (
+                <tr key={p.f.fingerprint}>
+                  <td className="mono">{p.name} <span className="muted small">{p.ecosystem}</span></td>
+                  <td className="mono">{p.version}</td>
+                  <td><Sev s={p.f.severity} /></td>
+                  <td className="mono">{p.fixed ?? "patched version"}</td>
+                  <td className="small">
+                    {p.advisories.map((a) => (
+                      <a key={a} href={`https://osv.dev/vulnerability/${encodeURIComponent(a.replace("…", ""))}`} target="_blank" rel="noreferrer">{a} </a>
+                    ))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      <section className="card">
+        <h2>What Shipgate looked at</h2>
+        <div className="facts">
+          {facts.map(([k, v]) => (
+            <div key={k} className="fact">
+              <div className="fact-num">{v ?? "–"}</div>
+              <div className="muted small">{k}</div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}

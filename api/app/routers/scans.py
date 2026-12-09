@@ -186,6 +186,29 @@ def generated_tests(scan_id: UUID, db: Session = Depends(user_db)) -> str:
     return playwright_suite(scan.report, project.preview_url if project else None)
 
 
+@router.get("/scans/{scan_id}/report.md", response_class=PlainTextResponse)
+def report_md(scan_id: UUID, db: Session = Depends(user_db)) -> PlainTextResponse:
+    """The report as Markdown, for tickets, PRs and offline reading."""
+    from app.analysis.markdown import report_markdown
+
+    scan = db.get(Scan, scan_id)
+    if scan is None or not scan.report:
+        raise SCAN_NOT_FOUND
+    project = db.get(Project, scan.project_id)
+    body = report_markdown(
+        scan.report,
+        project.name if project else "project",
+        {
+            "finished_at": scan.finished_at.strftime("%Y-%m-%d %H:%M UTC")
+            if scan.finished_at
+            else None,
+            "commit_sha": scan.commit_sha,
+            "git_ref": scan.git_ref,
+        },
+    )
+    return PlainTextResponse(body, media_type="text/markdown; charset=utf-8")
+
+
 # --- importance labels (pairwise judgements used to train the importance model) ---
 
 

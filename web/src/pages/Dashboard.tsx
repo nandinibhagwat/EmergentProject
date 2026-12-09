@@ -27,10 +27,11 @@ export default function Dashboard({ user, onSignOut }: { user: User; onSignOut: 
     <div className="layout">
       <header className="topbar">
         <Link to="/" className="brand">
-          <img src="/favicon.svg" alt="" width={24} height={24} />
+          <img src="/favicon.svg" alt="" width={26} height={26} />
           <span>Shipgate</span>
         </Link>
         <div className="row">
+          <Link to="/about" className="muted small">About</Link>
           <span className="muted">{user.email}</span>
           <button onClick={onSignOut}>Sign out</button>
         </div>

@@ -64,6 +64,12 @@ export type Finding = {
   confidence: number;
   feature: string | null;
   fingerprint: string;
+  group?: string;
+  owasp?: string | null;
+  why?: string;
+  attack?: string | null;
+  effort?: "S" | "M" | "L";
+  snippet?: { n: number; text: string; hit: boolean }[];
 };
 export type Impact = { feature: string; probability: number; path: string[]; reasons: string[] };
 export type Feature = {
@@ -99,6 +105,8 @@ export type Report = {
     deploy: number;
     deploy_grade: string;
     counts: Record<Severity, number>;
+    security_parts?: Record<string, { score: number; count: number }>;
+    security_after_top3?: number;
   };
   findings: Finding[];
   features: Feature[];

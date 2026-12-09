@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, type GatePolicy, type Project, type Scan, type Team, type Token } from "../api";
 import { Link, navigate } from "../router";
+import { TrendChart } from "../charts";
 import { ago, CopyButton, Grade, Tabs, Verdict } from "../ui";
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -106,7 +107,23 @@ function ScanHistory({ scans }: { scans: Scan[] }) {
         <p className="muted">Run a scan to grade this repository on security, code quality and deployment readiness, map its features and see what would break together.</p>
       </section>
     );
+  const done = scans.filter((s) => s.status === "done" && s.overall != null).slice(0, 30).reverse();
   return (
+    <>
+    {done.length >= 2 && (
+      <section className="card">
+        <h2>Scores over time</h2>
+        <p className="muted small">Each point is one finished scan, oldest on the left. Hover to see the numbers.</p>
+        <TrendChart
+          series={["Overall", "Security", "Quality", "Deploy"]}
+          points={done.map((s) => ({
+            label: new Date(s.finished_at ?? s.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+            date: `${new Date(s.finished_at ?? s.created_at).toLocaleString()}${s.commit_sha ? ` · ${s.commit_sha.slice(0, 7)}` : ""}`,
+            values: { Overall: s.overall, Security: s.security, Quality: s.quality, Deploy: s.deploy },
+          }))}
+        />
+      </section>
+    )}
     <section className="card">
       <table className="clickable">
         <thead>
@@ -147,6 +164,7 @@ function ScanHistory({ scans }: { scans: Scan[] }) {
         </tbody>
       </table>
     </section>
+    </>
   );
 }
 

@@ -1,0 +1,140 @@
+"""A scan report as a Markdown document people can attach to a ticket or a PR."""
+
+SEVERITIES = ["critical", "high", "medium", "low", "info"]
+EFFORT = {"S": "under an hour", "M": "a few hours", "L": "a day or more"}
+
+
+def _cell(text) -> str:
+    return str(text if text is not None else "–").replace("|", "\\|").replace("\n", " ")
+
+
+def _bar(value: float, width: int = 20) -> str:
+    filled = round(max(0.0, min(100.0, value)) / 100 * width)
+    return "█" * filled + "░" * (width - filled)
+
+
+def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
+    s = report["scores"]
+    findings = report["findings"]
+    feat_name = {f["key"]: f["name"] for f in report.get("features", [])}
+    out: list[str] = []
+    w = out.append
+
+    w(f"# Shipgate report: {project_name}")
+    meta = [f"Scanned {scan_meta.get('finished_at') or ''}".strip()]
+    if scan_meta.get("commit_sha"):
+        meta.append(f"commit `{scan_meta['commit_sha'][:7]}`")
+    if scan_meta.get("git_ref"):
+        meta.append(f"ref `{scan_meta['git_ref']}`")
+    w(" · ".join(meta))
+    w("")
+
+    crit, high = s["counts"].get("critical", 0), s["counts"].get("high", 0)
+    if crit:
+        answer = f"**Not yet.** {crit} critical and {high} high-severity issues."
+    elif high:
+        answer = f"**Risky.** No critical issues, but {high} high-severity issues."
+    else:
+        answer = "**Yes.** No critical or high-severity issues."
+    w("## Can I ship this?")
+    w(answer)
+    verdict = report.get("verdict")
+    if verdict:
+        w("")
+        w(f"Deploy gate: **{'pass' if verdict['verdict'] == 'pass' else 'blocked'}**")
+        for reason in verdict.get("reasons", []):
+            w(f"- {reason}")
+    w("")
+
+    w("## Scores")
+    w("| Area | Score | Grade | |")
+    w("|---|---:|:---:|---|")
+    w(f"| **Overall** | {round(s['overall'])} | {s['grade']} | `{_bar(s['overall'])}` |")
+    for key, label in (("security", "Security"), ("quality", "Code quality"), ("deploy", "Deploy")):
+        w(f"| {label} | {round(s[key])} | {s[key + '_grade']} | `{_bar(s[key])}` |")
+    w("")
+
+    parts = s.get("security_parts") or {}
+    if parts:
+        w("### Security by area")
+        w("| Area | Score | Issues |")
+        w("|---|---:|---:|")
+        for group, v in parts.items():
+            w(f"| {group} | {round(v['score'])} | {v['count']} |")
+        w("")
+
+    w("### Issues by severity")
+    w(" · ".join(f"{sev}: **{s['counts'].get(sev, 0)}**" for sev in SEVERITIES))
+    w("")
+
+    top = [p for p in report.get("priorities", []) if p["bucket"] != "safe_to_skip"][:3]
+    if top:
+        w("## Fix these first")
+        for i, p in enumerate(top, 1):
+            f = findings[p["finding"]]
+            where = f" ({f['file']}:{f['line']})" if f.get("file") and f.get("line") else ""
+            effort = f" · effort {f['effort']} ({EFFORT[f['effort']]})" if f.get("effort") else ""
+            w(f"{i}. **[{f['severity']}] {f['title']}**{where}{effort}")
+            w(f"   - Fix: {f['fix']}")
+        after = s.get("security_after_top3")
+        if after is not None and after > s["security"]:
+            w("")
+            w(f"Fixing these raises security from {round(s['security'])} to about {round(after)}.")
+        w("")
+
+    if report.get("features"):
+        w("## Features")
+        w("| Feature | Status | Importance | Security | Quality | Issues |")
+        w("|---|---|---:|:---:|:---:|---:|")
+        for f in report["features"]:
+            w(
+                f"| {_cell(f['name'])} | {f['status'].replace('_', ' ')} | {round(f['importance'])} "
+                f"| {f['security_grade']} | {f['quality_grade']} | {f['findings']} |"
+            )
+        w("")
+
+    w("## All issues")
+    for sev in SEVERITIES:
+        group = [f for f in findings if f["severity"] == sev]
+        if not group:
+            continue
+        w(f"### {sev.capitalize()} ({len(group)})")
+        for f in group:
+            loc = f"`{f['file']}:{f['line']}`" if f.get("file") and f.get("line") else ""
+            w(f"#### {f['title']}")
+            tags = [t for t in (f.get("group"), f.get("owasp"), f.get("cwe"), loc) if t]
+            if f.get("feature") in feat_name:
+                tags.append(f"feature: {feat_name[f['feature']]}")
+            if tags:
+                w(" · ".join(tags))
+            w("")
+            w(f"**What we found.** {f['detail']}")
+            if f.get("why"):
+                w("")
+                w(f"**Why it matters.** {f['why']}")
+            if f.get("attack"):
+                w("")
+                w(f"**How an attacker uses it.** {f['attack']}")
+            if f.get("snippet"):
+                w("")
+                w("```")
+                for ln in f["snippet"]:
+                    w(f"{'>' if ln['hit'] else ' '} {ln['n']:>4} | {ln['text']}")
+                w("```")
+            w("")
+            w(f"**Fix.** {f['fix']}")
+            w("")
+
+    failed = [c for c in report.get("checks", []) if not c["passed"]]
+    if report.get("checks"):
+        w("## Deploy checklist")
+        for c in report["checks"]:
+            w(f"- [{'x' if c['passed'] else ' '}] {c['label']}: {c['detail']}")
+        w("")
+        if not failed:
+            w("All deploy checks pass.")
+            w("")
+
+    w("---")
+    w("Generated by Shipgate. Secrets in code excerpts are masked.")
+    return "\n".join(out) + "\n"

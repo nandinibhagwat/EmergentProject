@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { api, type User } from "../api";
+import { Link, navigate } from "../router";
+import { Logo } from "./Landing";
 
-export default function AuthPage({ onSignedIn }: { onSignedIn: (u: User) => void }) {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+export default function AuthPage({ onSignedIn, initialMode = "login" }: { onSignedIn: (u: User) => void; initialMode?: "login" | "signup" }) {
+  const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -24,11 +26,16 @@ export default function AuthPage({ onSignedIn }: { onSignedIn: (u: User) => void
 
   return (
     <main className="auth">
+      <div className="orbs" aria-hidden>
+        <span className="orb o1" /><span className="orb o2" /><span className="orb o3" />
+      </div>
+      <Link to="/about" className="auth-back">← About Shipgate</Link>
       <div className="card auth-card">
         <div className="brand">
-          <img src="/favicon.svg" alt="" width={28} height={28} />
+          <Logo />
           <span>Shipgate</span>
         </div>
+        <h1 className="auth-title">{mode === "login" ? "Welcome back" : "Create your account"}</h1>
         <p className="muted">Grade AI-built apps on security, quality and deployment readiness before they ship.</p>
         <form onSubmit={submit}>
           <label>
@@ -53,7 +60,7 @@ export default function AuthPage({ onSignedIn }: { onSignedIn: (u: User) => void
             {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
           </button>
         </form>
-        <button className="link" onClick={() => { setMode(mode === "login" ? "signup" : "login"); setError(""); }}>
+        <button className="link" onClick={() => { const m = mode === "login" ? "signup" : "login"; setMode(m); setError(""); navigate(`/${m}`); }}>
           {mode === "login" ? "New here? Create an account" : "Already have an account? Sign in"}
         </button>
       </div>

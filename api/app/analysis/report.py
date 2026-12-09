@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 import httpx
 
-from app.analysis import grading
+from app.analysis import explain, grading
 from app.analysis.features import assign_findings, build_feature_graph, feature_key_for_path
 from app.analysis.impact import predict_impact
 from app.analysis.importance import feature_importance, prioritise
@@ -14,7 +14,7 @@ from app.analysis.model import SEVERITY_ORDER
 from app.analysis.pipeline import dedupe, run_static
 from app.analysis.repo import Repo
 
-REPORT_VERSION = 1
+REPORT_VERSION = 2
 QUALITY_PENALTY = {"critical": 30, "high": 20, "medium": 8, "low": 3, "info": 0}
 
 
@@ -103,11 +103,37 @@ def build_report(
         key=lambda x: ({"broken": 0, "at_risk": 1, "ok": 2}[x["status"]], -x["importance"])
     )
 
+    secret_lines = {
+        (f.file, f.line)
+        for f in static.findings
+        if f.file and f.line and explain.family(f.rule_id, f.category)[0] == "Secrets"
+    }
     findings_out = []
     for f in static.findings:
         d = f.to_dict()
         d["fingerprint"] = fingerprint(d)
+        group, owasp, why, attack = explain.family(f.rule_id, f.category)
+        d.update(
+            group=group,
+            owasp=owasp or None,
+            why=why,
+            attack=attack or None,
+            effort=explain.effort_label(f.rule_id),
+            snippet=explain.snippet(repo, f.file, f.line, secret_lines),
+        )
         findings_out.append(d)
+    security_parts = {}
+    for group in explain.SECURITY_GROUPS:
+        own = [
+            f
+            for f in static.findings
+            if f.category == "security" and explain.family(f.rule_id, f.category)[0] == group
+        ]
+        security_parts[group] = {
+            "score": grading.security_score(own),
+            "count": len(own),
+        }
+    scores["security_parts"] = security_parts
     priorities = prioritise(static.findings, {k: v.score for k, v in importance.items()})
     order = {"fix_now": 0, "fix_soon": 1, "safe_to_skip": 2}
     priorities.sort(
@@ -116,6 +142,10 @@ def build_report(
             -SEVERITY_ORDER[static.findings[r["finding"]].severity],
             -r["priority"],
         )
+    )
+    top = {r["finding"] for r in priorities[:3] if r["bucket"] != "safe_to_skip"}
+    scores["security_after_top3"] = grading.security_score(
+        [f for i, f in enumerate(static.findings) if i not in top]
     )
 
     return {

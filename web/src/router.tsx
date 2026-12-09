@@ -3,11 +3,17 @@ import { useEffect, useState } from "react";
 
 export type Route =
   | { name: "home" }
+  | { name: "about" }
+  | { name: "login" }
+  | { name: "signup" }
   | { name: "project"; id: string }
   | { name: "scan"; id: string; tab?: string };
 
 export function parse(path: string): Route {
   const parts = path.split("/").filter(Boolean);
+  if (parts[0] === "about") return { name: "about" };
+  if (parts[0] === "login") return { name: "login" };
+  if (parts[0] === "signup") return { name: "signup" };
   if (parts[0] === "projects" && parts[1]) return { name: "project", id: parts[1] };
   if (parts[0] === "scans" && parts[1]) return { name: "scan", id: parts[1], tab: parts[2] };
   return { name: "home" };

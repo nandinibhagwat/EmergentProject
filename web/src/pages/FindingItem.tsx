@@ -1,0 +1,70 @@
+import { useState } from "react";
+import type { Finding } from "../api";
+import { CodeSnippet } from "../charts";
+import { Sev } from "../ui";
+
+export const EFFORT_TEXT = { S: "under an hour", M: "a few hours", L: "a day or more" } as const;
+
+export function EffortBadge({ e }: { e: Finding["effort"] }) {
+  if (!e) return null;
+  return <span className={`effort effort-${e}`} title={`Effort to fix: ${EFFORT_TEXT[e]}`}>Effort {e} · {EFFORT_TEXT[e]}</span>;
+}
+
+export function FindingDetail({ f }: { f: Finding }) {
+  return (
+    <div className="finding-body">
+      <div className="tags">
+        {f.group && <span className="tag">{f.group}</span>}
+        {f.owasp && <span className="tag owasp" title="OWASP Top 10 (2021)">OWASP {f.owasp}</span>}
+        {f.cwe && <span className="tag">{f.cwe}</span>}
+        <EffortBadge e={f.effort} />
+        <span className="tag muted">confidence {Math.round(f.confidence * 100)}%</span>
+      </div>
+      <dl className="explain">
+        <dt>What we found</dt>
+        <dd>{f.detail}</dd>
+        {f.why && (
+          <>
+            <dt>Why it matters</dt>
+            <dd>{f.why}</dd>
+          </>
+        )}
+        {f.attack && (
+          <>
+            <dt>How an attacker uses it</dt>
+            <dd>{f.attack}</dd>
+          </>
+        )}
+      </dl>
+      {f.snippet && f.snippet.length > 0 ? (
+        <CodeSnippet file={f.file && f.line ? `${f.file}:${f.line}` : f.file} lines={f.snippet} />
+      ) : (
+        f.evidence && <pre className="evidence">{f.evidence}</pre>
+      )}
+      <div className="fix">
+        <b>How to fix</b>
+        <p>{f.fix}</p>
+      </div>
+      <p className="muted small">
+        rule {f.rule_id}
+        {f.feature && ` · feature: ${f.feature}`}
+      </p>
+    </div>
+  );
+}
+
+export function FindingItem({ f, extra, startOpen = false }: { f: Finding; extra?: React.ReactNode; startOpen?: boolean }) {
+  const [open, setOpen] = useState(startOpen);
+  return (
+    <li className="finding">
+      <button className="finding-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="chev" aria-hidden>{open ? "▾" : "▸"}</span>
+        <Sev s={f.severity} />
+        <span className="finding-title">{f.title}</span>
+        {extra}
+        <span className="muted small">{f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : f.category}</span>
+      </button>
+      {open && <FindingDetail f={f} />}
+    </li>
+  );
+}

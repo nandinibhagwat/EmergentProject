@@ -8,7 +8,7 @@ from app.analysis.model import Route
 from app.analysis.repo import Repo
 from app.db import session_for
 from app.scans.service import run_scan
-from tests.samples import clean_app, leaky_app
+from tests.samples import FAKE_STRIPE, clean_app, leaky_app
 
 REPO = "https://github.com/acme/shop"
 ALLOW = lambda url: url  # noqa: E731 - tests use fake hosts, skip the DNS-based SSRF guard
@@ -73,6 +73,12 @@ def test_scan_lifecycle_and_diff(signed_up):
 
     spec = c.get(f"/api/scans/{scan2}/tests.spec.ts")
     assert spec.status_code == 200 and "@playwright/test" in spec.text
+
+    md = c.get(f"/api/scans/{scan2}/report.md")
+    assert md.status_code == 200 and md.headers["content-type"].startswith("text/markdown")
+    assert "## Can I ship this?" in md.text and "**Not yet.**" in md.text
+    assert "Why it matters" in md.text and "```" in md.text
+    assert FAKE_STRIPE not in md.text
 
 
 def test_scans_are_isolated_between_teams(signed_up):
