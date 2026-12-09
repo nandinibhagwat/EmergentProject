@@ -8,22 +8,47 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.deps import user_db
-from app.models import AuditEvent, Project
+from app.models import AuditEvent, Project, Scan
 from app.routers.teams import FORBIDDEN, NOT_FOUND, my_role
-from app.schemas import ProjectCreate, ProjectOut
+from app.schemas import ProjectCreate, ProjectListItem, ProjectOut
 
 router = APIRouter(prefix="/api", tags=["projects"])
 
 PROJECT_NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, detail="Project not found")
 
 
-@router.get("/teams/{team_id}/projects", response_model=list[ProjectOut])
-def list_projects(team_id: UUID, db: Session = Depends(user_db)) -> list[Project]:
+@router.get("/teams/{team_id}/projects", response_model=list[ProjectListItem])
+def list_projects(team_id: UUID, db: Session = Depends(user_db)) -> list[dict]:
     if my_role(db, team_id) is None:
         raise NOT_FOUND
-    return list(
-        db.scalars(select(Project).where(Project.team_id == team_id).order_by(Project.created_at))
+    projects = db.scalars(
+        select(Project).where(Project.team_id == team_id).order_by(Project.created_at)
+    ).all()
+    latest = (
+        select(Scan)
+        .where(Scan.team_id == team_id)
+        .distinct(Scan.project_id)
+        .order_by(Scan.project_id, Scan.created_at.desc())
     )
+    by_project = {s.project_id: s for s in db.scalars(latest)}
+    out = []
+    for p in projects:
+        item = ProjectOut.model_validate(p).model_dump()
+        s = by_project.get(p.id)
+        item["latest_scan"] = (
+            None
+            if s is None
+            else {
+                "id": s.id,
+                "status": s.status,
+                "grade": s.grade,
+                "overall": s.overall,
+                "verdict": s.verdict,
+                "finished_at": s.finished_at,
+            }
+        )
+        out.append(item)
+    return out
 
 
 @router.post(

@@ -21,6 +21,13 @@ PERMISSIVE_POLICY = re.compile(
 )
 
 
+SENSITIVE_TABLE = re.compile(
+    r"(?i)(user|profile|order|payment|invoice|message|account|customer|token|secret|session|address|"
+    r"card|billing|subscription|admin|member|employee|patient|booking)"
+)
+SELECT_ONLY = re.compile(r"(?i)\bfor\s+select\b")
+
+
 def _norm(name: str) -> str:
     name = name.replace('"', "").lower()
     return name.split(".", 1)[1] if name.startswith("public.") else name
@@ -61,18 +68,27 @@ def check_supabase(repo: Repo) -> list[Finding]:
                 created.setdefault(name, (path, line_of(text, m.start())))
         enabled |= {_norm(m.group("name")) for m in ENABLE_RLS.finditer(text)}
         for m in PERMISSIVE_POLICY.finditer(text):
+            table = _norm(m.group("name"))
+            public_read = SELECT_ONLY.search(m.group(0)) and not SENSITIVE_TABLE.search(table)
             findings.append(
                 Finding(
                     "rls-policy-true",
                     "security",
-                    "high",
-                    f"Policy on {_norm(m.group('name'))} allows every row to everyone",
-                    "A policy of USING (true) or WITH CHECK (true) gives the same access as no RLS at all.",
-                    "Restrict the policy, e.g. USING (auth.uid() = user_id).",
+                    "low" if public_read else "high",
+                    f"Table {table} is readable by everyone"
+                    if public_read
+                    else f"Policy on {table} allows every row to everyone",
+                    "Anyone with the public anon key can read every row. That is fine for public catalog "
+                    "data, but make sure no private columns live in this table."
+                    if public_read
+                    else "A policy of USING (true) or WITH CHECK (true) gives the same access as no RLS at all.",
+                    "Keep private fields in a separate table with its own policy."
+                    if public_read
+                    else "Restrict the policy, e.g. USING (auth.uid() = user_id).",
                     file=path,
                     line=line_of(text, m.start()),
                     cwe="CWE-284",
-                    confidence=0.85,
+                    confidence=0.6 if public_read else 0.85,
                 )
             )
     if not _uses_supabase(repo) and not enabled:

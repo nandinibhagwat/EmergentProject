@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 
 from app.analysis.model import Route
-from app.analysis.repo import CODE_EXTENSIONS, Repo
+from app.analysis.repo import CODE_EXTENSIONS, Repo, line_of
 
 JS_IMPORT = re.compile(
     r"""(?:import\s+(?:[\w*{}\s,]+\s+from\s+)?|export\s+[\w*{}\s,]+\s+from\s+|require\(\s*|import\(\s*)['"](?P<p>[^'"]+)['"]"""
@@ -21,9 +21,27 @@ PY_IMPORT = re.compile(
     r"^\s*(?:from\s+(?P<from>[.\w]+)\s+import\s+(?P<names>[\w*,\s()]+)|import\s+(?P<mod>[\w.]+))",
     re.M,
 )
-API_CALL = re.compile(
-    r"""(?:fetch|axios\.\w+|axios|api\.\w+|\$fetch|useSWR|useQuery)\(\s*[`'"](?P<url>/api/[^`'"?$]*)"""
+# Any call whose first argument is an /api/ path: fetch, axios, a project's own
+# get()/post() helpers, SWR... Route definitions are excluded by line below.
+API_CALL = re.compile(r"""[\w$.]+\(\s*[`'"](?P<url>/api/[^`'"?$]*)""")
+SERVER_ROUTE_CALL = re.compile(
+    r"^(app|router|server|fastify|routes|r)\.(get|post|put|patch|delete|all|route|use)$", re.I
 )
+# Infrastructure endpoints are not user-facing features.
+INFRA_KEYS = {
+    "healthz",
+    "health",
+    "ready",
+    "readyz",
+    "livez",
+    "ping",
+    "metric",
+    "status",
+    "robotstxt",
+    "favicon",
+    "well-known",
+    "sitemap",
+}
 SQL_TABLE = re.compile(
     r"(?i)\b(?:from|join|into|update|table)\s+[\"`]?(?P<t>[a-z_][a-z0-9_]{2,})[\"`]?"
 )
@@ -265,8 +283,11 @@ def build_feature_graph(repo: Repo, routes: list[Route]) -> FeatureGraph:
         known_tables |= {m.group(1).lower() for m in re.finditer(r"\bmodel\s+(\w+)\s*\{", text)}
 
     features: dict[str, Feature] = {}
+    route_lines = {(r.file, r.line) for r in routes}
     for r in routes:
         key = feature_key_for_path(r.path)
+        if key in INFRA_KEYS:
+            continue
         f = features.setdefault(key, Feature(key=key, name=key.replace("-", " ").title()))
         label = f"{r.method} {r.path}"
         if label not in f.routes:
@@ -299,7 +320,14 @@ def build_feature_graph(repo: Repo, routes: list[Route]) -> FeatureGraph:
             if len(file_owner[path]) > 1 and path in f.entry_files:
                 text = _slice_for_feature(text, f)
             tables |= _tables(text, known_tables)
-            calls |= {feature_key_for_path(m.group("url")) for m in API_CALL.finditer(text)}
+            full = repo.files.get(path, "")
+            for m in API_CALL.finditer(text):
+                # Skip the route definitions themselves (app.get('/api/x', ...)).
+                if text is full and (path, line_of(full, m.start())) in route_lines:
+                    continue
+                if SERVER_ROUTE_CALL.match(m.group(0).split("(")[0]):
+                    continue
+                calls.add(feature_key_for_path(m.group("url")))
         f.tables = sorted(tables)
         f.calls = sorted(c for c in calls - {f.key} if c in features)
 
@@ -359,11 +387,11 @@ def _edges(features: dict[str, Feature], file_owner: dict[str, list[str]]) -> li
                     (w, "share code in " + ", ".join(sorted(specific)[:2]))
                 )
             elif shared:
-                weights[(a.key, b.key)].append((0.12, "share common modules"))
+                weights[(a.key, b.key)].append((0.08, "share common modules"))
             same_file = set(a.entry_files) & set(b.entry_files)
             if same_file and a.has_api and b.has_api:
                 weights[(a.key, b.key)].append(
-                    (0.1, "defined in the same file " + sorted(same_file)[0])
+                    (0.05, "defined in the same file " + sorted(same_file)[0])
                 )
     edges = []
     for (s, t), parts in weights.items():

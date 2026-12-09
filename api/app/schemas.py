@@ -113,6 +113,19 @@ class ProjectOut(BaseModel):
     gate_policy: dict
 
 
+class LatestScan(BaseModel):
+    id: UUID
+    status: str
+    grade: str | None
+    overall: float | None
+    verdict: str | None
+    finished_at: datetime | None
+
+
+class ProjectListItem(ProjectOut):
+    latest_scan: LatestScan | None = None
+
+
 class ProjectUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

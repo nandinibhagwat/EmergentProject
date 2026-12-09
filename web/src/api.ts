@@ -10,6 +10,123 @@ export type Project = {
   repo_url: string;
   preview_url: string | null;
   created_at: string;
+  verify_token: string;
+  preview_verified_at: string | null;
+  gate_policy: Partial<GatePolicy>;
+  latest_scan?: LatestScan | null;
+};
+export type LatestScan = {
+  id: string;
+  status: ScanStatus;
+  grade: string | null;
+  overall: number | null;
+  verdict: "pass" | "block" | null;
+  finished_at: string | null;
+};
+export type GatePolicy = {
+  block_on_critical: boolean;
+  min_security: number;
+  block_on_new_high: boolean;
+  block_on_regression: boolean;
+};
+export type ScanStatus = "queued" | "running" | "done" | "failed";
+export type Scan = {
+  id: string;
+  project_id: string;
+  status: ScanStatus;
+  trigger: string;
+  git_ref: string | null;
+  commit_sha: string | null;
+  stage: string | null;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  overall: number | null;
+  grade: string | null;
+  security: number | null;
+  quality: number | null;
+  deploy: number | null;
+  verdict: "pass" | "block" | null;
+};
+export type Severity = "critical" | "high" | "medium" | "low" | "info";
+export type Finding = {
+  rule_id: string;
+  category: "security" | "quality" | "deploy";
+  severity: Severity;
+  title: string;
+  detail: string;
+  fix: string;
+  file: string | null;
+  line: number | null;
+  evidence: string | null;
+  cwe: string | null;
+  confidence: number;
+  feature: string | null;
+  fingerprint: string;
+};
+export type Impact = { feature: string; probability: number; path: string[]; reasons: string[] };
+export type Feature = {
+  key: string;
+  name: string;
+  status: "ok" | "at_risk" | "broken";
+  routes: string[];
+  files: string[];
+  tables: string[];
+  importance: number;
+  importance_signals: Record<string, number>;
+  importance_reasons: string[];
+  security: number;
+  security_grade: string;
+  quality: number;
+  quality_grade: string;
+  findings: number;
+  smoke: { checked: number; failed: number; failures: string[] } | null;
+  impact: Impact[];
+};
+export type Check = { key: string; label: string; passed: boolean; weight: number; detail: string; gate: boolean };
+export type Priority = { finding: number; priority: number; bucket: "fix_now" | "fix_soon" | "safe_to_skip"; effort: number; importance: number };
+export type Report = {
+  version: number;
+  scores: {
+    overall: number;
+    grade: string;
+    security: number;
+    security_grade: string;
+    quality: number;
+    quality_grade: string;
+    quality_parts: Record<string, number>;
+    deploy: number;
+    deploy_grade: string;
+    counts: Record<Severity, number>;
+  };
+  findings: Finding[];
+  features: Feature[];
+  graph: { edges: { source: string; target: string; weight: number; reasons: string[] }[] };
+  checks: Check[];
+  routes: { method: string; path: string; file: string; line: number; framework: string; has_auth: boolean; kind: string }[];
+  metrics: Record<string, number | string | null>;
+  priorities: Priority[];
+  live: { reachable: boolean; pass_rate: number | null; pages: { url: string; status: number | null; ms: number | null; title: string | null }[] } | null;
+  verdict?: { verdict: "pass" | "block"; reasons: string[] };
+};
+export type Diff =
+  | { baseline: true }
+  | {
+      baseline: false;
+      new: Finding[];
+      fixed: Finding[];
+      new_counts: Record<Severity, number>;
+      fixed_count: number;
+      feature_regressions: { feature: string; name: string; from: string; to: string }[];
+      feature_improvements: { feature: string; name: string; from: string; to: string }[];
+      score_change: number;
+    };
+export type ScanDetail = Scan & { report: Report | null; diff: Diff | null };
+export type Token = { id: string; name: string; prefix: string; created_at: string; last_used_at: string | null };
+export type LabelPair = {
+  a: { key: string; name: string; routes: string[]; tables: string[]; status: string; importance: number };
+  b: { key: string; name: string; routes: string[]; tables: string[]; status: string; importance: number };
 };
 
 export class ApiError extends Error {
@@ -63,4 +180,22 @@ export const api = {
   createProject: (teamId: string, body: { name: string; repo_url: string; preview_url?: string }) =>
     request<Project>("POST", `/teams/${teamId}/projects`, body),
   deleteProject: (projectId: string) => request<void>("DELETE", `/projects/${projectId}`),
+  project: (id: string) => request<Project>("GET", `/projects/${id}`),
+  updateProject: (id: string, body: { preview_url: string | null }) =>
+    request<Project>("PATCH", `/projects/${id}`, body),
+  verifyPreview: (id: string) => request<Project>("POST", `/projects/${id}/verify-preview`),
+  setGatePolicy: (id: string, policy: GatePolicy) =>
+    request<Project>("PUT", `/projects/${id}/gate-policy`, policy),
+  scans: (projectId: string) => request<Scan[]>("GET", `/projects/${projectId}/scans`),
+  startScan: (projectId: string, git_ref?: string) =>
+    request<Scan>("POST", `/projects/${projectId}/scans`, git_ref ? { git_ref } : {}),
+  scan: (id: string) => request<ScanDetail>("GET", `/scans/${id}`),
+  labelPair: (scanId: string) => request<LabelPair>("GET", `/scans/${scanId}/label-pair`),
+  addLabel: (scanId: string, feature_a: string, feature_b: string, winner: string) =>
+    request<{ labels: number }>("POST", `/scans/${scanId}/labels`, { feature_a, feature_b, winner }),
+  tokens: (projectId: string) => request<Token[]>("GET", `/projects/${projectId}/tokens`),
+  createToken: (projectId: string, name: string) =>
+    request<Token & { token: string }>("POST", `/projects/${projectId}/tokens`, { name }),
+  deleteToken: (projectId: string, tokenId: string) =>
+    request<void>("DELETE", `/projects/${projectId}/tokens/${tokenId}`),
 };

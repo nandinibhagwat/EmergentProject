@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, type Member, type Project, type Team, type User } from "../api";
+import { Link, navigate, useRoute } from "../router";
+import { ago, Grade, Verdict } from "../ui";
+import ProjectPage from "./ProjectPage";
+import ScanPage from "./ScanPage";
 
 export default function Dashboard({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [teams, setTeams] = useState<Team[]>([]);
   const [teamId, setTeamId] = useState<string>("");
   const [error, setError] = useState("");
+  const route = useRoute();
 
   const loadTeams = useCallback(async () => {
     const list = await api.teams();
@@ -21,10 +26,10 @@ export default function Dashboard({ user, onSignOut }: { user: User; onSignOut: 
   return (
     <div className="layout">
       <header className="topbar">
-        <div className="brand">
+        <Link to="/" className="brand">
           <img src="/favicon.svg" alt="" width={24} height={24} />
           <span>Shipgate</span>
-        </div>
+        </Link>
         <div className="row">
           <span className="muted">{user.email}</span>
           <button onClick={onSignOut}>Sign out</button>
@@ -35,7 +40,10 @@ export default function Dashboard({ user, onSignOut }: { user: User; onSignOut: 
         <ul className="team-list">
           {teams.map((t) => (
             <li key={t.id}>
-              <button className={t.id === teamId ? "team active" : "team"} onClick={() => setTeamId(t.id)}>
+              <button className={t.id === teamId ? "team active" : "team"} onClick={() => {
+                  setTeamId(t.id);
+                  navigate("/");
+                }}>
                 {t.name} <span className="badge">{t.role}</span>
               </button>
             </li>
@@ -50,7 +58,9 @@ export default function Dashboard({ user, onSignOut }: { user: User; onSignOut: 
       </aside>
       <main className="content">
         {error && <p className="error">{error}</p>}
-        {team && <TeamView key={team.id} team={team} />}
+        {route.name === "project" && <ProjectPage key={route.id} id={route.id} teams={teams} />}
+        {route.name === "scan" && <ScanPage key={route.id} id={route.id} />}
+        {route.name === "home" && team && <TeamView key={team.id} team={team} />}
       </main>
     </div>
   );
@@ -112,7 +122,7 @@ function TeamView({ team }: { team: Team }) {
       <section className="card">
         <h2>Projects</h2>
         {projects.length === 0 ? (
-          <p className="muted">No projects yet. Add a GitHub repo to get it graded once scanning ships.</p>
+          <p className="muted">No projects yet. Add a public GitHub repository (or one Shipgate's token can read) to grade it.</p>
         ) : (
           <table>
             <thead>
@@ -121,16 +131,20 @@ function TeamView({ team }: { team: Team }) {
                 <th>Repository</th>
                 <th>Preview URL</th>
                 <th>Grade</th>
+                <th>Gate</th>
+                <th>Last scan</th>
                 {canAdmin && <th />}
               </tr>
             </thead>
             <tbody>
               {projects.map((p) => (
                 <tr key={p.id}>
-                  <td>{p.name}</td>
+                  <td><Link to={`/projects/${p.id}`}><b>{p.name}</b></Link></td>
                   <td><a href={p.repo_url} target="_blank" rel="noopener noreferrer">{p.repo_url.replace("https://github.com/", "")}</a></td>
                   <td>{p.preview_url ?? <span className="muted">none</span>}</td>
-                  <td><span className="badge">not scanned</span></td>
+                  <td>{p.latest_scan?.grade ? <Grade grade={p.latest_scan.grade} size="sm" /> : <span className="badge">{p.latest_scan ? p.latest_scan.status : "not scanned"}</span>}</td>
+                  <td><Verdict v={p.latest_scan?.verdict} /></td>
+                  <td>{p.latest_scan ? <Link to={`/scans/${p.latest_scan.id}`}>{ago(p.latest_scan.finished_at) || p.latest_scan.status}</Link> : <span className="muted">–</span>}</td>
                   {canAdmin && (
                     <td><button className="danger" onClick={() => remove(p)}>Delete</button></td>
                   )}
@@ -163,7 +177,8 @@ function NewProjectForm({ teamId, onCreated }: { teamId: string; onCreated: () =
     e.preventDefault();
     setError("");
     try {
-      await api.createProject(teamId, { name, repo_url: repo, preview_url: preview || undefined });
+      const p = await api.createProject(teamId, { name, repo_url: repo, preview_url: preview || undefined });
+      navigate(`/projects/${p.id}`);
       setName("");
       setRepo("");
       setPreview("");

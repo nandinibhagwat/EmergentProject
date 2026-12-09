@@ -1,0 +1,7 @@
+{
+  "must_find": [],
+  "max_findings_at_or_above": {"severity": "medium", "count": 0},
+  "grades": {"overall_min": 85, "security_min": 90, "deploy_min": 80},
+  "impact": [],
+  "importance_order": []
+}

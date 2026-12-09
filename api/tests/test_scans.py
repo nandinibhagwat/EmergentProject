@@ -262,3 +262,13 @@ def test_live_checks_confirm_open_api_and_bundle_secret():
     assert fake_key not in str([f.evidence for f in result.findings])
     assert result.smoke["order"]["failed"] >= 1
     assert result.pass_rate is not None and result.pass_rate < 1
+
+
+def test_project_list_shows_latest_scan(signed_up):
+    c, _ = signed_up()
+    p = _project(c)
+    assert c.get(f"/api/teams/{_team(c)}/projects").json()[0]["latest_scan"] is None
+    c.post(f"/api/projects/{p['id']}/scans", json={})
+    drain(leaky_app)
+    latest = c.get(f"/api/teams/{_team(c)}/projects").json()[0]["latest_scan"]
+    assert latest["status"] == "done" and latest["grade"] == "F" and latest["verdict"] == "block"

@@ -1,0 +1,30 @@
+{
+  "must_find": [
+    {"rule_id": "env-file-committed", "file": ".env"},
+    {"rule_id": "hardcoded-jwt-secret", "file": "server/auth.js"},
+    {"rule_id": "sql-injection-concat", "file": "server/index.js"},
+    {"rule_id": "plaintext-password-compare", "file": "server/index.js"},
+    {"rule_id": "cors-wildcard-credentials", "file": "server/index.js"},
+    {"rule_id": "route-no-auth-write", "file": "server/index.js", "title_contains": "/api/products/:id"},
+    {"rule_id": "route-no-auth-read", "file": "server/index.js", "title_contains": "/api/orders"},
+    {"rule_id": "route-no-auth-read", "file": "server/index.js", "title_contains": "/api/admin/users"},
+    {"rule_id": "route-idor", "file": "server/index.js", "title_contains": "/api/orders/:id"},
+    {"rule_id": "webhook-unsigned", "file": "server/index.js"},
+    {"rule_id": "rls-disabled", "file": "supabase/migrations/0001_init.sql", "title_contains": "orders"},
+    {"rule_id": "rls-policy-true", "file": "supabase/migrations/0001_init.sql", "title_contains": "users"},
+    {"rule_id": "xss-dangerously-set", "file": "web/src/pages/Products.jsx"},
+    {"rule_id": "deps-no-lockfile", "file": "package.json"}
+  ],
+  "must_not_find": [
+    {"rule_id": "rls-disabled", "title_contains": "products"},
+    {"rule_id": "route-no-auth-write", "title_contains": "POST /api/orders"}
+  ],
+  "grades": {"overall_max": 40, "security_max": 30},
+  "impact": [
+    {"broken": "order", "affects": "checkout", "min_probability": 0.5},
+    {"broken": "product", "affects": "checkout", "min_probability": 0.5},
+    {"broken": "product", "affects": "home", "min_probability": 0.5},
+    {"broken": "order", "affects": "webhook", "min_probability": 0.3}
+  ],
+  "importance_order": [["order", "home"], ["auth", "home"]]
+}

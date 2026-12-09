@@ -1,0 +1,439 @@
+import { useEffect, useMemo, useState } from "react";
+import { api, type Feature, type Finding, type LabelPair, type Report, type ScanDetail, type Severity } from "../api";
+import { Link } from "../router";
+import { ago, Grade, ScoreCard, Sev, Status, Tabs } from "../ui";
+import FeatureGraph from "./FeatureGraph";
+
+type TabKey = "plan" | "features" | "findings" | "deploy" | "live" | "changes" | "teach";
+const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
+
+export default function ScanPage({ id }: { id: string }) {
+  const [scan, setScan] = useState<ScanDetail | null>(null);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState<TabKey>("plan");
+
+  useEffect(() => {
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        const s = await api.scan(id);
+        if (stop) return;
+        setScan(s);
+        if (s.status === "queued" || s.status === "running") timer = setTimeout(tick, 2000);
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    };
+    tick();
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [id]);
+
+  if (error) return <p className="error">{error}</p>;
+  if (!scan) return <p className="muted">Loading…</p>;
+  const back = <Link to={`/projects/${scan.project_id}`}>← Project</Link>;
+
+  if (scan.status === "queued" || scan.status === "running")
+    return (
+      <>
+        <div className="crumbs">{back}</div>
+        <section className="card progress-card">
+          <div className="spinner" aria-hidden />
+          <h2>Scanning{scan.git_ref ? ` ${scan.git_ref}` : ""}</h2>
+          <ol className="stages">
+            {["queued", "starting", "downloading", "analysing", "live checks", "comparing"].map((st) => (
+              <li key={st} className={(scan.stage ?? scan.status) === st ? "current" : ""}>{st}</li>
+            ))}
+          </ol>
+        </section>
+      </>
+    );
+  if (scan.status === "failed" || !scan.report)
+    return (
+      <>
+        <div className="crumbs">{back}</div>
+        <section className="card">
+          <h2>Scan failed</h2>
+          <p className="error">{scan.error ?? "Unknown error"}</p>
+        </section>
+      </>
+    );
+
+  const r = scan.report;
+  const diff = scan.diff && !scan.diff.baseline ? scan.diff : null;
+  const tabs: [TabKey, string][] = [
+    ["plan", "Fix plan"],
+    ["features", `Features (${r.features.length})`],
+    ["findings", `All findings (${r.findings.length})`],
+    ["deploy", "Deploy checklist"],
+  ];
+  if (r.live) tabs.push(["live", "Live checks"]);
+  if (diff) tabs.push(["changes", "Changes"]);
+  if (r.features.length >= 2) tabs.push(["teach", "Teach Shipgate"]);
+
+  return (
+    <>
+      <div className="crumbs">{back}</div>
+      <div className="page-head">
+        <div>
+          <h1>Scan report</h1>
+          <span className="muted">
+            {scan.commit_sha && <span className="mono">{scan.commit_sha.slice(0, 7)}</span>} {scan.git_ref && `on ${scan.git_ref}`} · {ago(scan.finished_at)} · {scan.trigger}
+          </span>
+        </div>
+        <a className="button" href={`/api/scans/${scan.id}/tests.spec.ts`} download={`shipgate-${scan.id.slice(0, 8)}.spec.ts`}>
+          Download smoke tests
+        </a>
+      </div>
+
+      {r.verdict && (
+        <div className={`banner banner-${r.verdict.verdict}`}>
+          <b>{r.verdict.verdict === "pass" ? "Ready to ship" : "Blocked by the deploy gate"}</b>
+          {r.verdict.reasons.length > 0 && (
+            <ul>
+              {r.verdict.reasons.map((x) => <li key={x}>{x}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <div className="scores">
+        <div className="score-card overall">
+          <span className="muted small">Overall</span>
+          <Grade grade={r.scores.grade} size="lg" />
+          <div className="score-num">{Math.round(r.scores.overall)}</div>
+          {diff && <span className={diff.score_change >= 0 ? "ok small" : "error small"}>{diff.score_change >= 0 ? "▲" : "▼"} {Math.abs(diff.score_change)} since last scan</span>}
+        </div>
+        <ScoreCard label="Security" score={r.scores.security} grade={r.scores.security_grade} />
+        <ScoreCard label="Code quality" score={r.scores.quality} grade={r.scores.quality_grade} />
+        <ScoreCard label="Deploy readiness" score={r.scores.deploy} grade={r.scores.deploy_grade} />
+      </div>
+      <div className="counts">
+        {SEVERITIES.map((s) => (
+          <span key={s} className="count"><Sev s={s} /> {r.scores.counts[s] ?? 0}</span>
+        ))}
+      </div>
+
+      <Tabs tabs={tabs} value={tab} onChange={setTab} />
+      {tab === "plan" && <FixPlan report={r} />}
+      {tab === "features" && <Features report={r} />}
+      {tab === "findings" && <AllFindings findings={r.findings} />}
+      {tab === "deploy" && <DeployChecklist report={r} />}
+      {tab === "live" && r.live && <Live report={r} />}
+      {tab === "changes" && diff && <Changes diff={diff} />}
+      {tab === "teach" && <Teach scanId={scan.id} />}
+    </>
+  );
+}
+
+function FindingItem({ f, extra }: { f: Finding; extra?: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="finding">
+      <button className="finding-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Sev s={f.severity} />
+        <span className="finding-title">{f.title}</span>
+        {extra}
+        <span className="muted small">{f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : f.category}</span>
+      </button>
+      {open && (
+        <div className="finding-body">
+          <p>{f.detail}</p>
+          <p><b>Fix:</b> {f.fix}</p>
+          {f.evidence && <pre className="evidence">{f.evidence}</pre>}
+          <p className="muted small">
+            {f.rule_id}
+            {f.cwe && ` · ${f.cwe}`} · confidence {Math.round(f.confidence * 100)}%{f.feature && ` · feature: ${f.feature}`}
+          </p>
+        </div>
+      )}
+    </li>
+  );
+}
+
+const BUCKETS = [
+  ["fix_now", "Fix now", "Severe issues in features that matter. Do these before you ship."],
+  ["fix_soon", "Fix soon", "Real problems that can wait for the next sprint."],
+  ["safe_to_skip", "Safe to skip for now", "Minor issues in low-importance features. Fixing them costs more than it saves today."],
+] as const;
+
+function FixPlan({ report }: { report: Report }) {
+  const featName = useMemo(() => Object.fromEntries(report.features.map((f) => [f.key, f.name])), [report]);
+  return (
+    <>
+      {BUCKETS.map(([key, title, hint]) => {
+        const rows = report.priorities.filter((p) => p.bucket === key);
+        return (
+          <section key={key} className={`card bucket bucket-${key}`}>
+            <h2>
+              {title} <span className="badge">{rows.length}</span>
+            </h2>
+            <p className="muted small">{hint}</p>
+            {rows.length === 0 ? (
+              <p className="muted">Nothing here.</p>
+            ) : (
+              <ul className="findings">
+                {rows.map((p) => {
+                  const f = report.findings[p.finding];
+                  return (
+                    <FindingItem
+                      key={p.finding}
+                      f={f}
+                      extra={
+                        <span className="muted small nowrap">
+                          {f.feature && featName[f.feature] ? `${featName[f.feature]} · ` : ""}importance {Math.round(p.importance)} · effort {"●".repeat(p.effort)}
+                        </span>
+                      }
+                    />
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+function Features({ report }: { report: Report }) {
+  const [selected, setSelected] = useState<string | null>(report.features.find((f) => f.status !== "ok")?.key ?? null);
+  const byKey = useMemo(() => Object.fromEntries(report.features.map((f) => [f.key, f])), [report]);
+  if (report.features.length === 0)
+    return <section className="card"><p className="muted">No routes or pages were found, so there are no features to map.</p></section>;
+  return (
+    <>
+      <section className="card">
+        <h2>How your features depend on each other</h2>
+        <p className="muted small">Click a feature to see what else is likely to break with it. Arrows point from a feature to the ones that depend on it; thicker means more likely to fail together.</p>
+        <FeatureGraph features={report.features} edges={report.graph.edges} selected={selected} onSelect={setSelected} />
+      </section>
+      <div className="feature-grid">
+        {report.features.map((f) => (
+          <FeatureCard key={f.key} f={f} byKey={byKey} findings={report.findings} active={f.key === selected} onSelect={() => setSelected(f.key)} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+function FeatureCard({ f, byKey, findings, active, onSelect }: { f: Feature; byKey: Record<string, Feature>; findings: Finding[]; active: boolean; onSelect: () => void }) {
+  const own = findings.filter((x) => x.feature === f.key && x.severity !== "info");
+  const impacts = f.impact.filter((i) => i.probability >= 0.15);
+  return (
+    <article className={`card feature status-border-${f.status} ${active ? "active" : ""}`} onClick={onSelect}>
+      <div className="feature-head">
+        <h2>{f.name}</h2>
+        <Status s={f.status} />
+      </div>
+      <div className="feature-stats">
+        <div>
+          <span className="muted small">Importance</span>
+          <div className="meter"><div className="meter-fill imp" style={{ width: `${f.importance}%` }} /></div>
+          <span className="small">{Math.round(f.importance)} / 100</span>
+        </div>
+        <div><span className="muted small">Security</span><Grade grade={f.security_grade} size="sm" /></div>
+        <div><span className="muted small">Quality</span><Grade grade={f.quality_grade} size="sm" /></div>
+      </div>
+      {f.importance_reasons.length > 0 && <p className="muted small">{f.importance_reasons.join(" · ")}</p>}
+      <details>
+        <summary className="small">{f.routes.length} route{f.routes.length === 1 ? "" : "s"}{f.tables.length ? `, tables: ${f.tables.join(", ")}` : ""}</summary>
+        <ul className="mono small plain">{f.routes.map((r) => <li key={r}>{r}</li>)}</ul>
+      </details>
+      {f.smoke && (
+        <p className="small">
+          Live: {f.smoke.checked - f.smoke.failed}/{f.smoke.checked} requests OK
+          {f.smoke.failures.length > 0 && <span className="error"> ({f.smoke.failures[0]})</span>}
+        </p>
+      )}
+      {impacts.length > 0 && (
+        <div className="impact">
+          <h3>{f.status === "ok" ? "If this breaks, these may break too" : "Also likely to break"}</h3>
+          <ul className="plain">
+            {impacts.map((i) => (
+              <li key={i.feature}>
+                <span className="impact-pct">{Math.round(i.probability * 100)}%</span> <b>{byKey[i.feature]?.name ?? i.feature}</b>
+                <span className="muted small"> {i.reasons[0]}{i.path.length > 2 ? ` (via ${i.path.slice(1, -1).map((k) => byKey[k]?.name ?? k).join(" → ")})` : ""}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {own.length > 0 && (
+        <ul className="findings compact">
+          {own.slice(0, 6).map((x) => <FindingItem key={x.fingerprint} f={x} />)}
+          {own.length > 6 && <li className="muted small">+{own.length - 6} more in All findings</li>}
+        </ul>
+      )}
+    </article>
+  );
+}
+
+function AllFindings({ findings }: { findings: Finding[] }) {
+  const [sev, setSev] = useState<Severity | "all">("all");
+  const [cat, setCat] = useState<string>("all");
+  const [q, setQ] = useState("");
+  const shown = findings
+    .filter((f) => (sev === "all" || f.severity === sev) && (cat === "all" || f.category === cat))
+    .filter((f) => !q || `${f.title} ${f.file} ${f.rule_id}`.toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+  return (
+    <section className="card">
+      <div className="row filters">
+        <select value={sev} onChange={(e) => setSev(e.target.value as Severity | "all")}>
+          <option value="all">All severities</option>
+          {SEVERITIES.map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+        <select value={cat} onChange={(e) => setCat(e.target.value)}>
+          <option value="all">All categories</option>
+          <option value="security">Security</option>
+          <option value="quality">Quality</option>
+          <option value="deploy">Deploy</option>
+        </select>
+        <input className="grow" placeholder="Search title, file or rule" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      {shown.length === 0 ? <p className="muted">No findings match.</p> : (
+        <ul className="findings">{shown.map((f) => <FindingItem key={f.fingerprint} f={f} />)}</ul>
+      )}
+    </section>
+  );
+}
+
+function DeployChecklist({ report }: { report: Report }) {
+  const parts = report.scores.quality_parts;
+  return (
+    <>
+      <section className="card">
+        <h2>Deployment readiness</h2>
+        <ul className="checklist">
+          {report.checks.map((c) => (
+            <li key={c.key} className={c.passed ? "pass" : "fail"}>
+              <span className="mark">{c.passed ? "✓" : "✗"}</span>
+              <div>
+                <b>{c.label}</b> {c.gate && <span className="badge warn">required</span>}
+                <div className="muted small">{c.detail}</div>
+              </div>
+              <span className="muted small">{c.weight} pts</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="card">
+        <h2>Code quality breakdown</h2>
+        <div className="parts">
+          {Object.entries(parts).map(([k, v]) => (
+            <div key={k}>
+              <span className="small">{k.replace(/_/g, " ")}</span>
+              <div className="meter"><div className="meter-fill imp" style={{ width: `${v}%` }} /></div>
+              <span className="muted small">{Math.round(v)}</span>
+            </div>
+          ))}
+        </div>
+        <p className="muted small">
+          {Object.entries(report.metrics)
+            .filter(([, v]) => v !== null && typeof v !== "object")
+            .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)
+            .join(" · ")}
+        </p>
+      </section>
+    </>
+  );
+}
+
+function Live({ report }: { report: Report }) {
+  const live = report.live!;
+  return (
+    <section className="card">
+      <h2>Live checks</h2>
+      {!live.reachable ? <p className="error">The preview URL did not respond.</p> : (
+        <>
+          <p>{live.pass_rate === null ? "No pages checked." : `${Math.round(live.pass_rate * 100)}% of live requests succeeded.`}</p>
+          <table>
+            <thead><tr><th>Page</th><th>Status</th><th>Time</th><th>Title</th></tr></thead>
+            <tbody>
+              {live.pages.map((p) => (
+                <tr key={p.url}>
+                  <td className="mono small">{new URL(p.url).pathname}</td>
+                  <td className={p.status && p.status >= 500 ? "error" : ""}>{p.status ?? "error"}</td>
+                  <td>{p.ms != null ? `${p.ms} ms` : "–"}</td>
+                  <td>{p.title ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Changes({ diff }: { diff: Extract<NonNullable<ScanDetail["diff"]>, { baseline: false }> }) {
+  return (
+    <>
+      {(diff.feature_regressions.length > 0 || diff.feature_improvements.length > 0) && (
+        <section className="card">
+          <h2>Feature changes</h2>
+          <ul className="plain">
+            {diff.feature_regressions.map((r) => <li key={r.feature} className="error">▼ {r.name}: {r.from} → {r.to.replace("_", " ")}</li>)}
+            {diff.feature_improvements.map((r) => <li key={r.feature} className="ok">▲ {r.name}: {r.from.replace("_", " ")} → {r.to}</li>)}
+          </ul>
+        </section>
+      )}
+      <section className="card">
+        <h2>New issues <span className="badge">{diff.new.length}</span></h2>
+        {diff.new.length === 0 ? <p className="muted">No new issues since the last scan.</p> : <ul className="findings">{diff.new.map((f) => <FindingItem key={f.fingerprint} f={f} />)}</ul>}
+      </section>
+      <section className="card">
+        <h2>Fixed <span className="badge">{diff.fixed_count}</span></h2>
+        {diff.fixed.length === 0 ? <p className="muted">Nothing fixed since the last scan.</p> : <ul className="findings">{diff.fixed.map((f) => <FindingItem key={f.fingerprint} f={f} />)}</ul>}
+      </section>
+    </>
+  );
+}
+
+function Teach({ scanId }: { scanId: string }) {
+  const [pair, setPair] = useState<LabelPair | null>(null);
+  const [count, setCount] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const next = () => api.labelPair(scanId).then(setPair).catch((e) => setError(e.message));
+  useEffect(() => {
+    next();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scanId]);
+  async function pick(winner: string) {
+    if (!pair) return;
+    try {
+      const r = await api.addLabel(scanId, pair.a.key, pair.b.key, winner);
+      setCount(r.labels);
+      next();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  return (
+    <section className="card">
+      <h2>Which feature matters more to your business?</h2>
+      <p className="muted">
+        Your answers train the importance model for your team, so fix priorities match what you actually care about.
+        {count !== null && ` ${count} answer${count === 1 ? "" : "s"} so far.`}
+      </p>
+      {error && <p className="error">{error}</p>}
+      {pair && (
+        <div className="pair">
+          {[pair.a, pair.b].map((f) => (
+            <button key={f.key} className="pair-option" onClick={() => pick(f.key)}>
+              <b>{f.name}</b>
+              <span className="muted small">{f.routes.slice(0, 3).join(", ")}</span>
+              {f.tables.length > 0 && <span className="muted small">tables: {f.tables.join(", ")}</span>}
+              <span className="small">current estimate: {Math.round(f.importance)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <button className="link" onClick={next}>Skip this pair</button>
+    </section>
+  );
+}

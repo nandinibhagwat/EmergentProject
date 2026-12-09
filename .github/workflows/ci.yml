@@ -48,6 +48,8 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest
+      - name: Engine benchmark (precision, recall, impact and grade checks)
+        run: python ../examples/evaluate.py
       - name: Dependency vulnerabilities
         run: pip-audit -r requirements.txt
 
