@@ -343,3 +343,51 @@ def test_error_middleware_and_a_pinned_dockerfile_in_a_subfolder_count():
     repo = Repo.from_dict({"backend/Dockerfile": "FROM node:22-bookworm-slim\n", "a.js": "x"})
     checks = {c.key: c.passed for c in run_checks(repo, [], [])}
     assert checks["runtime_pinned"]
+
+
+def test_values_followed_through_a_variable():
+    from app.analysis.patterns import scan_patterns
+
+    js = (
+        "const jwt = require('jsonwebtoken');\n"
+        "const SIGNING_KEY = 'k8Hq2LmZp9Xr4TvB7nWc1YsD5fGj3QaE6uIo0PlK';\n"
+        "function issue(user) {\n"
+        "  return jwt.sign({ sub: user.id }, SIGNING_KEY, { expiresIn: '1h' });\n"
+        "}\n"
+        "const msg = new URLSearchParams(location.search).get('msg');\n"
+        "document.getElementById('note').innerHTML = msg;\n"
+        "document.getElementById('safe').innerHTML = DOMPurify.sanitize(msg);\n"
+        "app.get('/file', (req, res) => {\n"
+        "  const file = path.join(DIR, req.query.name);\n"
+        "  res.sendFile(file);\n"
+        "});\n"
+    )
+    py = (
+        "import os\n"
+        "from fastapi import APIRouter, Depends\n"
+        "from fastapi.responses import FileResponse\n"
+        "router = APIRouter()\n"
+        "\n"
+        "@router.get('/download')\n"
+        "def download(name: str, user=Depends(get_user)):\n"
+        "    return FileResponse(os.path.join(UPLOAD_DIR, name))\n"
+        "\n"
+        "@router.get('/safe')\n"
+        "def safe(name: str):\n"
+        "    return FileResponse(os.path.join(UPLOAD_DIR, os.path.basename(name)))\n"
+        "\n"
+        "SECRET = os.environ['JWT_SECRET']\n"
+        "def make(p):\n"
+        "    return jwt.encode(p, SECRET, algorithm='HS256')\n"
+    )
+    found = {
+        (f.rule_id, f.file, f.line)
+        for f in scan_patterns(Repo.from_dict({"web/app.js": js, "api/files.py": py}))
+    }
+    assert ("hardcoded-jwt-secret", "web/app.js", 2) in found
+    assert ("xss-innerhtml", "web/app.js", 7) in found
+    assert ("xss-innerhtml", "web/app.js", 8) not in found
+    assert ("path-traversal", "web/app.js", 11) in found
+    assert ("path-traversal", "api/files.py", 8) in found
+    assert ("path-traversal", "api/files.py", 12) not in found
+    assert not any(r == "hardcoded-jwt-secret" and f == "api/files.py" for r, f, _ in found)

@@ -380,4 +380,214 @@ def scan_patterns(repo: Repo) -> list[Finding]:
                         confidence=rule.confidence,
                     )
                 )
-    return findings
+        if lower.endswith(JS):
+            findings += _js_flows(path, text)
+        elif lower.endswith(PY):
+            findings += _py_flows(path, text)
+    return _dedupe(findings)
+
+
+def _dedupe(findings: list[Finding]) -> list[Finding]:
+    seen, out = set(), []
+    for f in findings:
+        key = (f.rule_id, f.file, f.line)
+        if key not in seen:
+            seen.add(key)
+            out.append(f)
+    return out
+
+
+# --- values followed through a variable, inside one file ---------------------------
+# The line rules above see a literal key passed straight to the signing call, or request
+# input assigned straight to innerHTML. These follow the value one step further: a key
+# kept in a constant, a URL parameter kept in a variable, a route parameter joined into
+# a file path.
+
+SIGN_CALL = re.compile(
+    r"\bjwt\.(?:sign|verify|encode|decode)\(\s*[^,()]+(?:\([^()]*\))?\s*,\s*([A-Za-z_$][\w$.]*)\s*[,)]"
+)
+JS_URL_SOURCE = re.compile(
+    r"location\.(?:search|hash|href)|URLSearchParams|document\.(?:URL|referrer|location)|"
+    r"window\.name|\breq\.(?:query|params|body)|\brequest\.(?:query|params|body)"
+)
+JS_ASSIGN = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+)")
+JS_HTML_SINK = re.compile(
+    r"\.(?:innerHTML|outerHTML)\s*=\s*([^;\n]+)|document\.write(?:ln)?\(([^;\n]+)\)"
+    r"|\.insertAdjacentHTML\(\s*[^,]+,\s*([^;\n]+)\)"
+)
+JS_FILE_SINK = re.compile(
+    r"\b(?:sendFile|readFile|readFileSync|createReadStream|download)\(\s*([^;\n]+)"
+)
+SANITISED = re.compile(r"(?i)DOMPurify|sanitize|escapeHtml|encodeURIComponent|textContent")
+PATH_GUARD = re.compile(
+    r"basename\(|secure_filename\(|is_relative_to\(|commonpath\(|startsWith\(|startswith\("
+)
+
+
+def _uses(expr: str, names: set[str]) -> str | None:
+    return next((n for n in names if re.search(rf"(?<![\w$.]){re.escape(n)}\b", expr)), None)
+
+
+def _key_constant(text: str, name: str) -> tuple[int, str] | None:
+    """Where `name` is given a fixed string of 8 or more characters in this file."""
+    last = name.rsplit(".", 1)[-1]
+    m = re.search(
+        rf"""(?m)^[ \t]*(?:export\s+)?(?:(?:const|let|var)\s+)?(?:self\.)?{re.escape(last)}"""
+        rf"""\s*(?::\s*\w+\s*)?=\s*(['"`])([^'"`\n]{{8,}})\1""",
+        text,
+    )
+    if not m or "${" in m.group(2) or "process.env" in m.group(2):
+        return None
+    return line_of(text, m.start()), m.group(0).strip()
+
+
+def _signing_key_findings(path: str, text: str) -> list[Finding]:
+    out = []
+    for call in SIGN_CALL.finditer(text):
+        name = call.group(1)
+        if name.startswith(("process.env", "os.environ", "settings.", "config.")):
+            continue
+        found = _key_constant(text, name)
+        if not found:
+            continue
+        line, code = found
+        out.append(
+            Finding(
+                "hardcoded-jwt-secret",
+                "security",
+                "high",
+                "Token signing secret hard-coded",
+                "Anyone who reads the code can sign their own session tokens and log in as any "
+                f"user. The key `{name}` used at line {line_of(text, call.start())} is a fixed "
+                "string in the code.",
+                "Load the signing secret from an environment variable and rotate it.",
+                file=path,
+                line=line,
+                evidence=QUOTED.sub(lambda q: q.group(1) + "…" + q.group(1), code)[:160],
+                cwe="CWE-798",
+                confidence=0.85,
+            )
+        )
+    return out
+
+
+def _js_flows(path: str, text: str) -> list[Finding]:
+    out = _signing_key_findings(path, text)
+    tainted: set[str] = set()
+    for _ in range(2):  # a value copied once more is still followed
+        for m in JS_ASSIGN.finditer(text):
+            if JS_URL_SOURCE.search(m.group(2)) or _uses(m.group(2), tainted):
+                tainted.add(m.group(1))
+    if not tainted:
+        return out
+    for m in JS_HTML_SINK.finditer(text):
+        expr = next(g for g in m.groups() if g)
+        name = _uses(expr, tainted)
+        if name and not SANITISED.search(expr):
+            line = line_of(text, m.start())
+            out.append(
+                Finding(
+                    "xss-innerhtml",
+                    "security",
+                    "high",
+                    "Text from the request inserted as HTML (XSS)",
+                    f"`{name}` comes from the URL or the request and is inserted into the page as "
+                    "HTML, so a crafted link runs its own script in the victim's browser.",
+                    "Use textContent, or sanitise the HTML (for example with DOMPurify) first.",
+                    file=path,
+                    line=line,
+                    evidence=text.splitlines()[line - 1].strip()[:160],
+                    cwe="CWE-79",
+                    confidence=0.8,
+                )
+            )
+    for m in JS_FILE_SINK.finditer(text):
+        name = _uses(m.group(1), tainted)
+        if name and not PATH_GUARD.search(text[max(0, m.start() - 600) : m.start()]):
+            out.append(_traversal(path, text, m.start(), name))
+    return out
+
+
+def _traversal(path: str, text: str, pos: int, name: str) -> Finding:
+    line = line_of(text, pos)
+    return Finding(
+        "path-traversal",
+        "security",
+        "high",
+        "File path taken from the request (path traversal)",
+        f"`{name}` comes from the request and becomes part of a file path, so input such as "
+        "../../.env can read any file the server can.",
+        "Map ids to known files, or take the base name and check the resolved path stays "
+        "inside the allowed folder.",
+        file=path,
+        line=line,
+        evidence=text.splitlines()[line - 1].strip()[:160],
+        cwe="CWE-22",
+        confidence=0.75,
+    )
+
+
+PY_ROUTE = re.compile(r"\.(get|post|put|patch|delete|route|api_route)$")
+PY_FILE_CALLS = {"FileResponse", "open", "send_file", "send_from_directory_unsafe"}
+NOT_INPUT = {"request", "db", "session", "user", "current_user", "self", "background_tasks"}
+
+
+def _py_flows(path: str, text: str) -> list[Finding]:
+    import ast
+
+    out = _signing_key_findings(path, text)
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return out
+    for fn in ast.walk(tree):
+        if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        routed = any(
+            isinstance(d, ast.Call)
+            and isinstance(d.func, ast.Attribute)
+            and PY_ROUTE.search("." + d.func.attr)
+            for d in fn.decorator_list
+        )
+        if not routed:
+            continue
+        args = fn.args.args + fn.args.kwonlyargs
+        defaults = [None] * (len(fn.args.args) - len(fn.args.defaults)) + list(fn.args.defaults)
+        defaults += list(fn.args.kw_defaults)
+        inputs = {
+            a.arg
+            for a, d in zip(args, defaults, strict=False)
+            if a.arg not in NOT_INPUT
+            and not (
+                isinstance(d, ast.Call) and getattr(d.func, "id", "") in ("Depends", "Security")
+            )
+        }
+        body = ast.get_source_segment(text, fn) or ""
+        if not inputs or PATH_GUARD.search(body):
+            continue
+        # Values built from an input are inputs too (p = os.path.join(DIR, name)).
+        for _ in range(2):
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Assign) and any(
+                    isinstance(n, ast.Name) and n.id in inputs for n in ast.walk(node.value)
+                ):
+                    inputs |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if name not in PY_FILE_CALLS or not node.args:
+                continue
+            used = next(
+                (
+                    n.id
+                    for n in ast.walk(node.args[0])
+                    if isinstance(n, ast.Name) and n.id in inputs
+                ),
+                None,
+            )
+            if used:
+                pos = sum(len(x) + 1 for x in text.splitlines()[: node.lineno - 1])
+                out.append(_traversal(path, text, pos, used))
+    return out
