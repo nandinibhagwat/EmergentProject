@@ -560,3 +560,21 @@ def test_same_commit_keeps_the_agents_earlier_results_when_it_cannot_run():
     # Without an earlier check of the same commit, the rules decide and the report says why.
     alone = build_report(repo, agent=Down())
     assert not alone["agent"].get("carried") and "quota" in alone["agent"]["error"]
+
+
+def test_parameterising_the_only_query_is_allowed():
+    js_old = "app.get('/o', async (req, res) => {\n  const r = await pool.query(`SELECT * FROM orders WHERE id = ${req.query.id}`);\n});\n"
+    js_new = js_old.replace(
+        "pool.query(`SELECT * FROM orders WHERE id = ${req.query.id}`)",
+        "pool.query('SELECT * FROM orders WHERE id = $1', [req.query.id])",
+    )
+    assert behaviour_problems(Repo.from_dict({"s.js": js_old}), {"s.js": js_new}) == []
+    py_old = 'def get(cur, uid):\n    cur.execute(f"SELECT * FROM users WHERE id = {uid}")\n'
+    py_new = 'def get(cur, uid):\n    cur.execute("SELECT * FROM users WHERE id = %s", (uid,))\n'
+    assert behaviour_problems(Repo.from_dict({"a.py": py_old}), {"a.py": py_new}) == []
+    # Dropping the value altogether is still refused.
+    js_bad = js_old.replace(
+        "pool.query(`SELECT * FROM orders WHERE id = ${req.query.id}`)",
+        "pool.query('SELECT * FROM orders WHERE id = 1')",
+    )
+    assert behaviour_problems(Repo.from_dict({"s.js": js_old}), {"s.js": js_bad})
