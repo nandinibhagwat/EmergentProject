@@ -75,5 +75,5 @@ def test_gemini_quota_or_malformed_call_is_the_reason():
         client=client_for(fake, fallbacks=(), max_retries=0), model="m", fallbacks=False
     )
     report = build_report(Repo.from_dict(FILES), agent=runner)
-    assert "429 RESOURCE_EXHAUSTED" in report["agent"]["features_error"]
+    assert "(429)" in report["agent"]["features_error"]
     assert "429 RESOURCE_EXHAUSTED" in report["agent"]["links_error"]
