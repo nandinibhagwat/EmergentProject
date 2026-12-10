@@ -98,6 +98,8 @@ function ApproveDialog({
 
   useEffect(() => {
     ref.current?.showModal();
+    ref.current?.querySelector<HTMLElement>("#approve-title")?.focus();
+    ref.current?.scrollTo(0, 0);
   }, []);
 
   const approve = async () => {
@@ -117,7 +119,7 @@ function ApproveDialog({
 
   return (
     <dialog ref={ref} className="approve-dialog" onClose={onClose} aria-labelledby="approve-title">
-      <h2 id="approve-title">Approve this fix?</h2>
+      <h2 id="approve-title" tabIndex={-1}>Approve this fix?</h2>
       <p className="muted">
         <b className="ink">{fix.title}</b>. {fix.summary}
       </p>

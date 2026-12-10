@@ -667,7 +667,7 @@ pre.diff .hunk { color: #6e6e73; }
 .approve-check { margin: 0.4rem 0 1rem !important; align-items: flex-start !important; }
 .approve-actions { justify-content: flex-end; gap: 0.6rem; }
 .approve-actions button.primary:disabled { opacity: 0.4; cursor: not-allowed; }
-@media (max-width: 640px) { .tradeoff { grid-template-columns: 1fr; gap: 0.15rem; } }
+@media (max-width: 640px) { .tradeoff { grid-template-columns: 1fr; gap: 0.15rem; } .tradeoff .tag { justify-self: start; } .approve-dialog { padding: 1.2rem 1.1rem; } }
 
 /* --- reviewing the AI agent's decisions --- */
 .decisions .decision { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; padding: 0.7rem 0; border-top: 1px solid var(--line); }
