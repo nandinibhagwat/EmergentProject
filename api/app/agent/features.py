@@ -84,7 +84,7 @@ TOOLS = READ_TOOLS + [
                             "reason": {"type": "string"},
                             "evidence": EVIDENCE_SCHEMA,
                         },
-                        "required": ["feature", "points", "handles", "reach", "reason", "evidence"],
+                        "required": ["feature", "points", "reason", "evidence"],
                     },
                 }
             },
@@ -109,6 +109,29 @@ TOOLS = READ_TOOLS + [
         },
     },
 ]
+
+
+def _left(result: "FeatureResult", keys: list[str]) -> str | None:
+    """Said back to the model when it stops before scoring the features."""
+    if result.importance:
+        return None
+    return (
+        "You have not scored the features yet. Read any feature you have not read, then call "
+        f"score_features once with all {len(keys)} features ({', '.join(keys)}), most "
+        "important first, points adding up to 100, each citing a line you read in its files."
+    )
+
+
+def failure_reason(result: "FeatureResult", what: str) -> str:
+    """Why the agent produced no `what` (scores or links), in words for the report."""
+    st = result.stats
+    if st.error:
+        return st.error
+    if st.last_tool_error:
+        return f"its last attempt failed: {st.last_tool_error}"
+    if st.stopped not in ("done", ""):
+        return f"it stopped before recording {what} ({st.stopped})"
+    return f"the model ended without recording any {what}"
 
 
 def points_to_importance(points: float, count: int) -> float:
@@ -262,6 +285,7 @@ def run_features(
         tools=TOOLS,
         first_message="Features with the models' first guess:\n" + json.dumps(briefs, indent=1),
         handle_tool=handle,
+        unfinished=lambda: _left(result, keys),
         max_turns=max_turns,
         time_budget_s=time_budget_s,
         fallbacks=fallbacks,

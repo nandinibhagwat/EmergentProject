@@ -221,6 +221,7 @@ class LoopStats:
     seconds: float = 0.0
     stopped: str = "done"
     error: str | None = None
+    last_tool_error: str | None = None  # why the last refused tool call was refused
 
     def add(self, other: "LoopStats") -> None:
         self.turns += other.turns
@@ -293,8 +294,16 @@ def run_loop(
             if response.stop_reason == "pause_turn":
                 continue
             calls = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
+            if getattr(response, "malformed", None):
+                stats.last_tool_error = response.malformed
+                log.warning("agent tool call malformed: %s", response.malformed)
             if not calls:
                 reminder = unfinished() if nudges < MAX_NUDGES else None
+                if reminder and getattr(response, "malformed", None):
+                    reminder = (
+                        f"Your last tool call could not be read ({response.malformed}). "
+                        "Send it again as one valid call. " + reminder
+                    )
                 if not reminder:
                     break
                 nudges += 1  # the model stopped early: say what is left and let it go on
@@ -310,6 +319,8 @@ def run_loop(
                         text, is_error = handle_tool(call.name, args)
                     except (TypeError, ValueError, KeyError) as exc:
                         text, is_error = f"Bad tool input: {exc}", True
+                if is_error:
+                    stats.last_tool_error = str(text)[:300]
                 results.append(
                     {
                         "type": "tool_result",

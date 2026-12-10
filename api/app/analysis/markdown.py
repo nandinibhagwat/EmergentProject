@@ -59,13 +59,25 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             "impact": "what breaks together",
             "importance": "feature importance",
         }
+        failed = {
+            "importance": (report.get("agent") or {}).get("features_error"),
+            "impact": (report.get("agent") or {}).get("links_error"),
+        }
         w(
             "Decided by: "
             + " · ".join(
                 f"{label}: **{ENGINE_TEXT.get(engine.get(k), 'fallback rules')}**"
+                + (" (AI agent failed, see below)" if failed.get(k) else "")
                 for k, label in names.items()
             )
         )
+        for k, label in names.items():
+            if failed.get(k):
+                w("")
+                w(
+                    f"**The AI agent could not judge {label}**, so the trained model's estimate "
+                    f"is shown instead. Reason: {failed[k]}"
+                )
         w("")
     agent = report.get("agent") or {}
     if agent.get("ran"):
@@ -80,10 +92,18 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
                 else ""
             )
             + (
+                f" It could not judge the features ({agent['features_error']})."
+                if agent.get("features_error")
+                else ""
+            )
+            + (
                 f" It judged {plural(agent['features_judged'], 'feature')} from the code"
                 f" and wrote {plural(agent.get('fixes_written', 0), 'fix')},"
                 f" {agent.get('fixes_verified', 0)} proven by a re-scan."
-                if agent.get("features_judged") or agent.get("fixes_written")
+                if agent.get("features_judged")
+                else f" It wrote {plural(agent.get('fixes_written', 0), 'fix')},"
+                f" {agent.get('fixes_verified', 0)} proven by a re-scan."
+                if agent.get("fixes_written")
                 else ""
             )
         )

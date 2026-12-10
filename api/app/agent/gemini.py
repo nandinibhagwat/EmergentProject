@@ -314,6 +314,12 @@ class GeminiClient:
                     SimpleNamespace(type="gemini_part", raw_part=part, gemini_model=model)
                 )
         finish = candidate.get("finishReason", "STOP")
+        malformed = None
+        if finish in ("MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL"):
+            malformed = f"Gemini finish reason {finish}"
+            message = candidate.get("finishMessage")
+            if message:
+                malformed += f": {_clean(message)[:200]}"
         if finish in _REFUSED and not any(b.type == "tool_use" for b in blocks):
             stop = "refusal"
         elif any(b.type == "tool_use" for b in blocks):
@@ -322,7 +328,7 @@ class GeminiClient:
             stop = "max_tokens"
         else:
             stop = "end_turn"
-        return SimpleNamespace(content=blocks, stop_reason=stop, usage=usage)
+        return SimpleNamespace(content=blocks, stop_reason=stop, usage=usage, malformed=malformed)
 
     def create(self, *, model, messages, system="", tools=None, max_tokens=None, **_ignored):
         """Messages-API-shaped call. Anthropic-only options (thinking, effort, caching,

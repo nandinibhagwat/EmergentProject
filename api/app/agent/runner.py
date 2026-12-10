@@ -23,7 +23,7 @@ class ShipgateAgent:
     max_findings: int = 30
     max_turns: int = 40
     triage_seconds: float = 300
-    features_seconds: float = 150
+    features_seconds: float = 240
     fixes_seconds: float = 180
     fix_count: int = 3
     fallbacks: bool = True

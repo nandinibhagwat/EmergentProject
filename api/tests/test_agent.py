@@ -41,6 +41,9 @@ def response(blocks, stop="tool_use"):
 
 
 DONE = response([NS(type="text", text="Done.")], "end_turn")
+# The feature agent is reminded twice when it stops without scoring, so skipping it
+# takes three 'done' answers.
+NO_FEATURES = [DONE, DONE, DONE]
 
 
 class ScriptedClient:
@@ -293,7 +296,7 @@ def test_fix_agent_patch_is_verified_by_rescan():
         }
         return response([tool_use("propose_fix", good, 2)])
 
-    report = build_report(Repo.from_dict(FILES), agent=agent([DONE, DONE, turn1, turn2]))
+    report = build_report(Repo.from_dict(FILES), agent=agent([DONE, *NO_FEATURES, turn1, turn2]))
     fix = next(x for x in report["fixes"] if "SQL" in x["title"])
     assert fix["verified"] is True and fix["attempts"] == 2
     assert "pool.query('SELECT * FROM items WHERE id = $1', [req.query.id])" in fix["diff"]

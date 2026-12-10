@@ -11,7 +11,7 @@ from app.analysis.model import Finding
 from app.analysis.patterns import scan_patterns
 from app.analysis.repo import Repo
 from app.analysis.report import build_report
-from tests.test_agent import DONE, FILES, agent, first_payload, response, tool_use
+from tests.test_agent import DONE, FILES, NO_FEATURES, agent, first_payload, response, tool_use
 
 ENGINE = """import asyncio
 
@@ -150,7 +150,7 @@ def test_fix_that_fails_the_code_check_is_never_shown():
             ]
         )
 
-    report = build_report(Repo.from_dict(FILES), agent=agent([DONE, DONE, turn, again]))
+    report = build_report(Repo.from_dict(FILES), agent=agent([DONE, *NO_FEATURES, turn, again]))
     assert not any("SQL" in x["title"] for x in report["fixes"])
     rejected = report["agent"]["fixes_rejected"]
     assert rejected and "working note" in rejected[0]["why"]
@@ -325,7 +325,7 @@ def test_fix_that_changes_nothing_is_thrown_away():
             ]
         )
 
-    report = build_report(Repo.from_dict(FILES), agent=agent([DONE, DONE, turn]))
+    report = build_report(Repo.from_dict(FILES), agent=agent([DONE, *NO_FEATURES, turn]))
     assert not any("SQL" in x["title"] for x in report["fixes"])
     why = [r["why"] for r in report["agent"]["fixes_rejected"]]
     assert why == ["the change did not alter any code"]

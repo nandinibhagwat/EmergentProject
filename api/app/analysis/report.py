@@ -1,6 +1,7 @@
 """Builds the full scan report: findings, features, grades, impact and priorities."""
 
 import hashlib
+import logging
 from dataclasses import asdict
 
 import httpx
@@ -18,6 +19,8 @@ from app.analysis.text import plural
 
 REPORT_VERSION = 2
 QUALITY_PENALTY = {"critical": 30, "high": 20, "medium": 8, "low": 3, "info": 0}
+
+log = logging.getLogger(__name__)
 
 
 def fingerprint(f: dict) -> str:
@@ -93,6 +96,16 @@ def build_report(
         _add_stats(agent_out, feature_result.stats)
         agent_out["features_judged"] = len(feature_result.importance)
         agent_out["links_judged"] = len(feature_result.links)
+        if graph.features and not feature_result.importance:
+            from app.agent.features import failure_reason
+
+            agent_out["features_error"] = failure_reason(feature_result, "feature scores")
+            log.warning("feature agent fell back to the model: %s", agent_out["features_error"])
+        if len(graph.features) > 1 and not feature_result.links:
+            from app.agent.features import failure_reason
+
+            agent_out["links_error"] = failure_reason(feature_result, "links")
+            log.warning("link agent fell back to the model: %s", agent_out["links_error"])
     features_out = []
     for key, feat in graph.features.items():
         own = [f for f in static.findings if f.feature == key]

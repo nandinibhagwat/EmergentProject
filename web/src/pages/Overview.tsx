@@ -145,10 +145,18 @@ export default function Overview({ report: r }: { report: Report }) {
           {([["secret", "Secret detection"], ["impact", "What breaks together"], ["importance", "Feature importance"]] as const).map(([k, label]) => (
             <span key={k} className={`tag ${r.engine![k] !== "rules" ? "owasp" : ""}`}>
               {label}: {ENGINE_TEXT[r.engine![k]]}
+              {agentFailure(r, k) && " (AI agent failed)"}
             </span>
           ))}
           {r.engine.fixes === "agent" && <span className="tag owasp">Fixes: written by the AI agent</span>}
         </div>
+      )}
+      {(["importance", "impact"] as const).map((k) =>
+        agentFailure(r, k) ? (
+          <p key={k} className="callout small error">
+            The AI agent could not judge {k === "importance" ? "feature importance" : "what breaks together"}, so the trained model's estimate is shown. Reason: {agentFailure(r, k)}
+          </p>
+        ) : null,
       )}
       {r.agent?.enabled && <AgentSummary a={r.agent} />}
       <section className={`card ship ship-${answer.tone}`}>
@@ -314,4 +322,10 @@ export default function Overview({ report: r }: { report: Report }) {
       </section>
     </>
   );
+}
+
+function agentFailure(r: Report, k: "importance" | "impact" | "secret"): string | null {
+  if (k === "importance") return r.agent?.features_error ?? null;
+  if (k === "impact") return r.agent?.links_error ?? null;
+  return null;
 }
