@@ -149,6 +149,12 @@ def test_triage_dismisses_confirms_and_finds_new_issues():
     md = report_markdown(report, "x", {})
     assert "Dismissed by the AI agent" in md and "Confirmed by the AI agent" in md
 
+    # Every decision of a real report can be collected for the fine-tuning set.
+    from app.agent.decisions import collect
+
+    rows = collect(report, Repo.from_dict(FILES))
+    assert {r["stage"] for r in rows} == {"triage"} and len(rows) >= 3
+
 
 def test_dismissal_without_evidence_is_refused():
     ids = {}

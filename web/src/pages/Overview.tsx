@@ -89,6 +89,7 @@ function AgentSummary({ a }: { a: AgentRun }) {
           {a.fixes_written ? <>It wrote <b>{a.fixes_written} fix{a.fixes_written === 1 ? "" : "es"}</b>, {a.fixes_verified ?? 0} proven by a re-scan (see Fix plan).</> : null}
         </p>
       ) : null}
+      {a.fixes_error && <p className="callout small">The AI agent could not write fixes. Reason: {a.fixes_error}</p>}
       {dismissed.length > 0 && (
         <details>
           <summary>Why it dismissed {dismissed.length === 1 ? "one finding" : `${dismissed.length} findings`}</summary>

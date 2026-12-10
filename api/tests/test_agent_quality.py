@@ -407,3 +407,13 @@ def test_report_parts_agree_with_each_other():
     assert lock["passed"] is False and "not pinned" in lock["detail"]
     local = [i for i, f in enumerate(report["findings"]) if f["rule_id"] == "secret-db-url-local"]
     assert local and not set(local) & {p["finding"] for p in report["priorities"]}
+
+
+def test_fix_stage_that_writes_nothing_says_why():
+    report = build_report(
+        Repo.from_dict(FILES), agent=agent([DONE, *NO_FEATURES, DONE, DONE, DONE])
+    )
+    a = report["agent"]
+    assert not report["fixes"] and a.get("fixes_error")
+    md = report_markdown(report, "x", {})
+    assert "**The AI agent could not write fixes.** Reason: " in md

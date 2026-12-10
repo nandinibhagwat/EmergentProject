@@ -76,7 +76,7 @@ export default function ScanPage({ id }: { id: string }) {
   if (r.live) tabs.push(["live", "Live checks"]);
   if (diff) tabs.push(["changes", "Changes"]);
   if (r.features.length >= 2) tabs.push(["teach", "Teach Shipgate"]);
-  if (r.agent?.decisions_logged) tabs.push(["review", `Review the AI agent (${r.agent.decisions_logged})`]);
+  if (r.agent?.ran) tabs.push(["review", `Review the AI agent (${r.agent.decisions_logged ?? 0})`]);
 
   return (
     <>
@@ -541,6 +541,8 @@ function ReviewAgent({ scanId }: { scanId: string }) {
   }
   if (error) return <section className="card"><p className="error">{error}</p></section>;
   if (!rows) return <section className="card"><p className="muted">Loading…</p></section>;
+  if (rows.length === 0)
+    return <section className="card"><p className="muted">No AI agent decisions were saved for this scan. Scans run before decision logging was added have none; run a new scan.</p></section>;
   const judged = rows.filter((r) => r.user_verdict).length;
   return (
     <section className="card">

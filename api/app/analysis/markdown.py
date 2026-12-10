@@ -78,6 +78,10 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
                     f"**The AI agent could not judge {label}**, so the trained model's estimate "
                     f"is shown instead. Reason: {failed[k]}"
                 )
+        fixes_error = (report.get("agent") or {}).get("fixes_error")
+        if fixes_error:
+            w("")
+            w(f"**The AI agent could not write fixes.** Reason: {fixes_error}")
         w("")
     agent = report.get("agent") or {}
     if agent.get("ran"):
@@ -85,7 +89,8 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
         w(
             f"Checking each finding: **AI agent ({agent.get('model')})**. It read the code behind "
             f"{plural(agent.get('checked') or 0, 'serious finding')}: {agent.get('confirmed')} confirmed, "
-            f"{agent.get('downgraded')} downgraded, {len(dismissed)} dismissed as false alarms."
+            f"{agent.get('downgraded')} downgraded, {len(dismissed)} dismissed as "
+            + ("a false alarm." if len(dismissed) == 1 else "false alarms.")
             + (
                 f" It also found {plural(agent['found'], 'issue')} the rules missed."
                 if agent.get("found")
@@ -107,6 +112,12 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
                 else ""
             )
         )
+        if agent.get("decisions_logged"):
+            w("")
+            w(
+                f"{plural(agent['decisions_logged'], 'decision')} of the agent were saved; mark "
+                "each one right or wrong in the app's **Review the AI agent** tab."
+            )
         w("")
         if dismissed:
             w("### Dismissed by the AI agent")

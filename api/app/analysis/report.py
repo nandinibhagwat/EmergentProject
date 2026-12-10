@@ -229,6 +229,11 @@ def build_report(
         fixes_out.sort(key=lambda x: order_of.get(x["finding"], 999))
         agent_out["fixes_written"] = len(fixes_out)
         agent_out["fixes_verified"] = sum(1 for x in fixes_out if x["verified"] is True)
+        if targets and not fixes_out and not getattr(fix_result, "rejected", {}):
+            from app.agent.features import failure_reason
+
+            agent_out["fixes_error"] = failure_reason(fix_result, "fixes")
+            log.warning("fix agent wrote nothing: %s", agent_out["fixes_error"])
         agent_out["fixes_rejected"] = [
             {
                 "title": static.findings[i].title,
