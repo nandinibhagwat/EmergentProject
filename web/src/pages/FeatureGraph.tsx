@@ -2,7 +2,7 @@
 import type { Feature } from "../api";
 
 type Edge = { source: string; target: string; weight: number; reasons: string[] };
-const COLORS = { ok: "#248a3d", at_risk: "#c98a00", broken: "#d70015" } as const;
+const COLORS = { ok: "#2fb170", at_risk: "#d59a10", broken: "#e5484d" } as const;
 
 export default function FeatureGraph({ features, edges, selected, onSelect }: { features: Feature[]; edges: Edge[]; selected: string | null; onSelect: (k: string) => void }) {
   const W = 760;
@@ -25,7 +25,7 @@ export default function FeatureGraph({ features, edges, selected, onSelect }: { 
     <svg viewBox={`0 0 ${W} ${H}`} className="graph" role="img" aria-label="Feature dependency graph">
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-          <path d="M 0 0 L 10 5 L 0 10 z" fill="#86868b" />
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#66666e" />
         </marker>
       </defs>
       {shown.map((e) => {
@@ -44,7 +44,7 @@ export default function FeatureGraph({ features, edges, selected, onSelect }: { 
             y1={a.y + (dy / len) * ra}
             x2={b.x - (dx / len) * (rb + 3)}
             y2={b.y - (dy / len) * (rb + 3)}
-            stroke={hot ? "#d70015" : "#d2d2d7"}
+            stroke={hot ? "#e5484d" : "#3a3a42"}
             strokeWidth={1 + e.weight * 4}
             strokeOpacity={selected && !hot ? 0.35 : 0.9}
             markerEnd="url(#arrow)"
@@ -59,11 +59,11 @@ export default function FeatureGraph({ features, edges, selected, onSelect }: { 
         const r = 14 + (f.importance / 100) * 12;
         return (
           <g key={f.key} className="node" transform={`translate(${p.x},${p.y})`} onClick={() => onSelect(f.key)} style={{ cursor: "pointer" }}>
-            {prob !== undefined && <circle r={r + 6} fill="none" stroke="#d70015" strokeDasharray="3 3" strokeOpacity={0.4 + prob * 0.6} />}
-            <circle r={r} fill={COLORS[f.status]} stroke={f.key === selected ? "#1d1d1f" : "#fff"} strokeWidth={f.key === selected ? 3 : 2} />
-            <text y={r + 16} textAnchor="middle" fontSize="13" fontWeight="500" fill="#1d1d1f">{f.name}</text>
+            {prob !== undefined && <circle r={r + 6} fill="none" stroke="#e5484d" strokeDasharray="3 3" strokeOpacity={0.4 + prob * 0.6} />}
+            <circle r={r} fill={COLORS[f.status]} stroke={f.key === selected ? "#f2f2f3" : "#17171a"} strokeWidth={f.key === selected ? 3 : 2} />
+            <text y={r + 16} textAnchor="middle" fontSize="13" fontWeight="500" fill="#f2f2f3">{f.name}</text>
             {prob !== undefined && (
-              <text y={-r - 7} textAnchor="middle" fontSize="12" fontWeight="600" fill="#b3261e">{Math.round(prob * 100)}%</text>
+              <text y={-r - 7} textAnchor="middle" fontSize="12" fontWeight="600" fill="#fca5a5">{Math.round(prob * 100)}%</text>
             )}
             <title>{`${f.name}: ${f.status.replace("_", " ")}, importance ${Math.round(f.importance)}`}</title>
           </g>
