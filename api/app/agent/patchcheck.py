@@ -195,6 +195,20 @@ def _py_literal(node: ast.AST) -> bool:
     return False
 
 
+def _py_built(node: ast.AST) -> bool:
+    """A string assembled from values: f-string, "..." + x, "...".format(x), "..." % x."""
+    if isinstance(node, ast.JoinedStr):
+        return any(isinstance(v, ast.FormattedValue) for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add | ast.Mod):
+        return any(
+            isinstance(side, ast.Constant) and isinstance(side.value, str) or _py_built(side)
+            for side in (node.left, node.right)
+        )
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return node.func.attr == "format" and isinstance(node.func.value, ast.Constant)
+    return False
+
+
 def _py_calls(text: str) -> dict[str, list[dict]] | None:
     """Calls by callee (last name part): slot -> (source, is a fixed literal)."""
     try:
@@ -213,8 +227,13 @@ def _py_calls(text: str) -> dict[str, list[dict]] | None:
         name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
         if not name:
             continue
-        slots = {i: (ast.unparse(a), _py_literal(a)) for i, a in enumerate(node.args)}
-        slots.update({k.arg: (ast.unparse(k.value), _py_literal(k.value)) for k in node.keywords})
+        slots = {i: (ast.unparse(a), _py_literal(a), _py_built(a)) for i, a in enumerate(node.args)}
+        slots.update(
+            {
+                k.arg: (ast.unparse(k.value), _py_literal(k.value), _py_built(k.value))
+                for k in node.keywords
+            }
+        )
         calls[name].append({"text": ast.unparse(node), "slots": slots})
     return calls
 
@@ -228,6 +247,15 @@ def _js_literal(node) -> bool:
         return not any(c.type == "template_substitution" for c in node.children)
     if node.type in ("array", "object"):
         return node.named_child_count == 0
+    return False
+
+
+def _js_built(node) -> bool:
+    """A string assembled from values: `...${x}` or "..." + x."""
+    if node.type == "template_string":
+        return any(c.type == "template_substitution" for c in node.children)
+    if node.type == "binary_expression":
+        return any(c.type in ("string", "template_string") for c in node.children)
     return False
 
 
@@ -260,7 +288,7 @@ def _js_calls(path: str, text: str) -> dict[str, list[dict]] | None:
         values = [c for c in args.named_children if c.type != "comment"]
         if not name or any(c.type == "spread_element" for c in values):
             continue
-        slots = {i: (c.text.decode(), _js_literal(c)) for i, c in enumerate(values)}
+        slots = {i: (c.text.decode(), _js_literal(c), _js_built(c)) for i, c in enumerate(values)}
         calls[name].append({"text": node.text.decode(), "slots": slots})
     return calls
 
@@ -304,9 +332,18 @@ def behaviour_problems(repo: Repo, changed: dict[str, str]) -> list[str]:
                 common = set.intersection(*(set(c["slots"]) for c in old_calls))
                 for slot in sorted(common, key=str):
                     olds = [c["slots"][slot] for c in old_calls]
-                    if any(lit for _, lit in olds):
+                    if any(lit for _, lit, _ in olds):
                         continue  # the old code already passed a fixed value here
                     was = olds[0][0]
+                    if (
+                        slot in call["slots"]
+                        and call["slots"][slot][1]
+                        and all(built for _, _, built in olds)
+                        and len(call["slots"]) > min(len(c["slots"]) for c in old_calls)
+                    ):
+                        # A string built from values became a fixed string and the values
+                        # moved into new arguments: the parameterised-query fix.
+                        continue
                     if slot not in call["slots"]:
                         issues.append(f"{_slot_name(slot)} (`{was[:60]}`) is no longer passed")
                     elif call["slots"][slot][1]:
