@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type Feature, type Finding, type LabelPair, type Report, type ScanDetail, type Severity } from "../api";
+import { api, type AgentFix, type Feature, type Finding, type LabelPair, type Report, type ScanDetail, type Severity } from "../api";
 import { Link } from "../router";
 import { ago, Grade, ScoreCard, Sev, Status, Tabs } from "../ui";
 import FeatureGraph from "./FeatureGraph";
@@ -46,7 +46,7 @@ export default function ScanPage({ id }: { id: string }) {
           <div className="spinner" aria-hidden />
           <h2>Scanning{scan.git_ref ? ` ${scan.git_ref}` : ""}</h2>
           <ol className="stages">
-            {["queued", "starting", "downloading", "analysing", "live checks", "AI agent checking findings", "comparing"].map((st) => (
+            {["queued", "starting", "downloading", "analysing", "live checks", "AI agent checking findings", "AI agent mapping features", "AI agent writing fixes", "comparing"].map((st) => (
               <li key={st} className={(scan.stage ?? scan.status) === st ? "current" : ""}>{st}</li>
             ))}
           </ol>
@@ -158,10 +158,40 @@ const BUCKETS = [
   ["safe_to_skip", "Safe to skip for now", "Minor issues in low-importance features. Fixing them costs more than it saves today."],
 ] as const;
 
+function AgentFixes({ fixes }: { fixes: AgentFix[] }) {
+  return (
+    <section className="card agent-fixes">
+      <h2>Fixes written by the AI agent</h2>
+      <p className="muted small">Each change was applied to a copy of your code and the scanner ran again. Nothing was changed in your repository.</p>
+      {fixes.map((x) => (
+        <details key={x.fingerprint} className="agent-fix" open={fixes.length === 1}>
+          <summary>
+            <Sev s={x.severity} /> <b>{x.title}</b>{" "}
+            <span className={`tag ${x.verified ? "verified" : x.verified === false ? "unverified" : ""}`}>
+              {x.verified ? "Proven by re-scan" : x.verified === false ? "Re-scan still flags it" : "Applied cleanly"}
+            </span>
+          </summary>
+          <p>{x.summary}</p>
+          <p className="muted small">{x.check}</p>
+          <pre className="diff">
+            {x.diff.split("\n").map((ln, i) => (
+              <span key={i} className={ln.startsWith("+") && !ln.startsWith("+++") ? "add" : ln.startsWith("-") && !ln.startsWith("---") ? "del" : ln.startsWith("@@") ? "hunk" : ""}>
+                {ln}
+                {"\n"}
+              </span>
+            ))}
+          </pre>
+        </details>
+      ))}
+    </section>
+  );
+}
+
 function FixPlan({ report }: { report: Report }) {
   const featName = useMemo(() => Object.fromEntries(report.features.map((f) => [f.key, f.name])), [report]);
   return (
     <>
+      {report.fixes && report.fixes.length > 0 && <AgentFixes fixes={report.fixes} />}
       {BUCKETS.map(([key, title, hint]) => {
         const rows = report.priorities.filter((p) => p.bucket === key);
         return (
@@ -234,7 +264,7 @@ function FeatureCard({ f, byKey, findings, active, onSelect }: { f: Feature; byK
         <div>
           <span className="muted small">Importance</span>
           <div className="meter"><div className="meter-fill imp" style={{ width: `${f.importance}%` }} /></div>
-          <span className="small">{Math.round(f.importance)} / 100</span>
+          <span className="small">{Math.round(f.importance)} / 100{f.importance_by === "agent" && <span className="tag owasp agent-by">AI agent</span>}</span>
         </div>
         <div><span className="muted small">Security</span><Grade grade={f.security_grade} size="sm" /></div>
         <div><span className="muted small">Quality</span><Grade grade={f.quality_grade} size="sm" /></div>
@@ -257,6 +287,7 @@ function FeatureCard({ f, byKey, findings, active, onSelect }: { f: Feature; byK
             {impacts.map((i) => (
               <li key={i.feature}>
                 <span className="impact-pct">{Math.round(i.probability * 100)}%</span> <b>{byKey[i.feature]?.name ?? i.feature}</b>
+                {i.by === "agent" && <span className="tag owasp agent-by">AI agent</span>}
                 <span className="muted small"> {i.reasons[0]}{i.path.length > 2 ? ` (via ${i.path.slice(1, -1).map((k) => byKey[k]?.name ?? k).join(" → ")})` : ""}</span>
               </li>
             ))}

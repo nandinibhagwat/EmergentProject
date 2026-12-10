@@ -13,6 +13,9 @@ def _bar(value: float, width: int = 20) -> str:
     return "█" * filled + "░" * (width - filled)
 
 
+ENGINE_TEXT = {"agent": "AI agent", "model": "trained AI model", "rules": "fallback rules"}
+
+
 def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
     s = report["scores"]
     findings = report["findings"]
@@ -55,7 +58,7 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
         w(
             "Decided by: "
             + " · ".join(
-                f"{label}: **{'trained AI model' if engine.get(k) == 'model' else 'fallback rules'}**"
+                f"{label}: **{ENGINE_TEXT.get(engine.get(k), 'fallback rules')}**"
                 for k, label in names.items()
             )
         )
@@ -67,6 +70,18 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             f"Checking each finding: **AI agent ({agent.get('model')})**. It read the code behind "
             f"{agent.get('checked')} serious findings: {agent.get('confirmed')} confirmed, "
             f"{agent.get('downgraded')} downgraded, {len(dismissed)} dismissed as false alarms."
+            + (
+                f" It also found {agent['found']} issue(s) the rules missed."
+                if agent.get("found")
+                else ""
+            )
+            + (
+                f" It judged {agent['features_judged']} features from the code"
+                f" and wrote {agent.get('fixes_written', 0)} fix(es),"
+                f" {agent.get('fixes_verified', 0)} proven by a re-scan."
+                if agent.get("features_judged") or agent.get("fixes_written")
+                else ""
+            )
         )
         w("")
         if dismissed:
@@ -124,13 +139,31 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             w(f"Fixing these raises security from {round(s['security'])} to about {round(after)}.")
         w("")
 
+    fixes = report.get("fixes") or []
+    if fixes:
+        w("## Fixes written by the AI agent")
+        w("Each change was applied to a copy of the code and the scanner ran again.")
+        w("")
+        for x in fixes:
+            state = {True: "proven by re-scan", False: "re-scan still flags it"}.get(
+                x["verified"], "applied cleanly"
+            )
+            w(f"### {x['title']} ({state})")
+            w(x["summary"])
+            w("")
+            w("```diff")
+            w(x["diff"].rstrip())
+            w("```")
+            w("")
+
     if report.get("features"):
         w("## Features")
         w("| Feature | Status | Importance | Security | Quality | Issues |")
         w("|---|---|---:|:---:|:---:|---:|")
         for f in report["features"]:
             w(
-                f"| {_cell(f['name'])} | {f['status'].replace('_', ' ')} | {round(f['importance'])} "
+                f"| {_cell(f['name'])} | {f['status'].replace('_', ' ')} | {round(f['importance'])}"
+                f"{' (AI agent)' if f.get('importance_by') == 'agent' else ''} "
                 f"| {f['security_grade']} | {f['quality_grade']} | {f['findings']} |"
             )
         w("")
@@ -152,7 +185,7 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             w("")
             a = f.get("agent")
             if a:
-                label = {"confirm": "Confirmed", "downgrade": "Downgraded"}.get(
+                label = {"confirm": "Confirmed", "downgrade": "Downgraded", "found": "Found"}.get(
                     a["verdict"], "Checked"
                 )
                 was = f" (was {a['from_severity']})" if a.get("from_severity") else ""

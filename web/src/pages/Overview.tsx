@@ -63,6 +63,8 @@ function packageRows(findings: Finding[]) {
     .sort((a, b) => SEVERITIES.indexOf(a.f.severity) - SEVERITIES.indexOf(b.f.severity));
 }
 
+const ENGINE_TEXT = { agent: "AI agent", model: "trained AI model", rules: "fallback rules" } as const;
+
 function AgentSummary({ a }: { a: AgentRun }) {
   const dismissed = a.dismissed ?? [];
   if (!a.ran) {
@@ -79,7 +81,14 @@ function AgentSummary({ a }: { a: AgentRun }) {
       <p>
         The agent read the code behind {a.checked} serious finding{a.checked === 1 ? "" : "s"}: <b>{a.confirmed} confirmed</b>, <b>{a.downgraded} downgraded</b> and <b>{dismissed.length} dismissed</b> as false alarms
         {a.unchecked ? `, ${a.unchecked} not reached` : ""}.
+        {a.found ? <> It also found <b>{a.found} issue{a.found === 1 ? "" : "s"}</b> the rules missed.</> : null}
       </p>
+      {(a.features_judged || a.fixes_written) ? (
+        <p>
+          {a.features_judged ? <>It judged the importance of <b>{a.features_judged} feature{a.features_judged === 1 ? "" : "s"}</b> and {a.links_judged ?? 0} links between them from the code. </> : null}
+          {a.fixes_written ? <>It wrote <b>{a.fixes_written} fix{a.fixes_written === 1 ? "" : "es"}</b>, {a.fixes_verified ?? 0} proven by a re-scan (see Fix plan).</> : null}
+        </p>
+      ) : null}
       {dismissed.length > 0 && (
         <details>
           <summary>Why it dismissed {dismissed.length === 1 ? "one finding" : `${dismissed.length} findings`}</summary>
@@ -94,7 +103,7 @@ function AgentSummary({ a }: { a: AgentRun }) {
           </ul>
         </details>
       )}
-      <p className="muted small">{a.turns} steps · {((a.input_tokens ?? 0) / 1000).toFixed(0)}k tokens read, {((a.output_tokens ?? 0) / 1000).toFixed(1)}k written</p>
+      <p className="muted small">{a.turns} steps{a.seconds ? ` · ${Math.round(a.seconds)} s` : ""} · {((a.input_tokens ?? 0) / 1000).toFixed(0)}k tokens read, {((a.output_tokens ?? 0) / 1000).toFixed(1)}k written</p>
     </section>
   );
 }
@@ -134,10 +143,11 @@ export default function Overview({ report: r }: { report: Report }) {
             Checking each finding: {r.engine.triage === "agent" ? `AI agent (${r.agent?.model ?? "Claude"})` : "AI agent off"}
           </span>
           {([["secret", "Secret detection"], ["impact", "What breaks together"], ["importance", "Feature importance"]] as const).map(([k, label]) => (
-            <span key={k} className={`tag ${r.engine![k] === "model" ? "owasp" : ""}`}>
-              {label}: {r.engine![k] === "model" ? "trained AI model" : "fallback rules"}
+            <span key={k} className={`tag ${r.engine![k] !== "rules" ? "owasp" : ""}`}>
+              {label}: {ENGINE_TEXT[r.engine![k]]}
             </span>
           ))}
+          {r.engine.fixes === "agent" && <span className="tag owasp">Fixes: written by the AI agent</span>}
         </div>
       )}
       {r.agent?.enabled && <AgentSummary a={r.agent} />}

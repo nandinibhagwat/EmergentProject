@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     # Scanning
     run_worker: bool = True  # run scan workers inside the web process
     worker_threads: int = 2
-    scan_timeout_minutes: int = 10
+    scan_timeout_minutes: int = 20  # the AI agent can take up to about 10 minutes
     github_token: str | None = None  # optional: private repos and higher API limits
     osv_enabled: bool = True  # check dependencies against the OSV vulnerability database
     live_checks_enabled: bool = True
@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     agent_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
     agent_max_findings: int = 30
     agent_max_turns: int = 40
-    agent_time_budget_seconds: int = 360
+    agent_time_budget_seconds: int = 300  # triage; feature mapping and fixes add up to 5.5 min
 
     @field_validator("database_url")
     @classmethod

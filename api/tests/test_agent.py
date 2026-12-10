@@ -1,8 +1,12 @@
-"""The triage agent, driven by a scripted stand-in for the Anthropic client."""
+"""The Shipgate agent (triage, features, fixes), driven by a scripted stand-in for the
+Anthropic client. No network calls are made."""
 
+import json
 from types import SimpleNamespace as NS
 
-from app.agent.triage import mask_secrets, run_triage
+from app.agent.fixes import apply_edits
+from app.agent.runner import ShipgateAgent, make_runner
+from app.agent.triage import mask_secrets
 from app.analysis.markdown import report_markdown
 from app.analysis.repo import Repo
 from app.analysis.report import build_report
@@ -17,12 +21,15 @@ SERVER = (
     "app.get('/api/items', async (req, res) => {\n"
     "  const q = await pool.query(`SELECT * FROM items WHERE id = ${req.query.id}`);\n"
     "  res.json(q.rows);\n});\n"
+    "app.post('/api/orders', async (req, res) => {\n"
+    "  await pool.query('INSERT INTO orders (item) VALUES ($1)', [req.body.item]);\n"
+    "  res.json({ ok: true });\n});\n"
 )
 FILES = {".github/workflows/ci.yml": CI, "server.js": SERVER, "package.json": '{"name":"x"}'}
 
 
 def tool_use(name, args, i):
-    return NS(type="tool_use", id=f"tu_{i}", name=name, input=args)
+    return NS(type="tool_use", id=f"tu_{name}_{i}", name=name, input=args)
 
 
 def response(blocks, stop="tool_use"):
@@ -33,8 +40,11 @@ def response(blocks, stop="tool_use"):
     )
 
 
+DONE = response([NS(type="text", text="Done.")], "end_turn")
+
+
 class ScriptedClient:
-    """Plays back one response per turn and records what the agent was shown."""
+    """Plays back one response per call, then answers 'done' to every later call."""
 
     def __init__(self, turns):
         self.turns = list(turns)
@@ -43,16 +53,18 @@ class ScriptedClient:
 
     def create(self, **kwargs):
         self.requests.append(kwargs)
+        if not self.turns:
+            return DONE
         step = self.turns.pop(0)
         return step(kwargs) if callable(step) else step
 
 
-def candidate_ids(request):
-    import json
+def first_payload(request):
+    return json.loads(request["messages"][0]["content"].split("\n", 1)[1])
 
-    text = request["messages"][0]["content"]
-    data = json.loads(text.split("\n", 1)[1])
-    return {c["rule"]: c["finding_id"] for c in data["candidates"]}
+
+def agent(turns) -> ShipgateAgent:
+    return ShipgateAgent(client=ScriptedClient(turns), fallbacks=False)
 
 
 def test_secret_values_are_masked_but_hosts_stay():
@@ -62,11 +74,13 @@ def test_secret_values_are_masked_but_hosts_stay():
     assert FAKE_STRIPE not in env and "STRIPE_KEY=" in env
 
 
-def test_agent_dismisses_confirms_and_never_sees_secrets():
+def test_triage_dismisses_confirms_and_finds_new_issues():
     ids = {}
 
     def turn1(req):
-        ids.update(candidate_ids(req))
+        payload = first_payload(req)
+        ids.update({c["rule"]: c["finding_id"] for c in payload["candidates"]})
+        assert any(r["route"] == "POST /api/orders" for r in payload["routes"])
         return response(
             [
                 tool_use("read_file", {"path": ".github/workflows/ci.yml"}, 1),
@@ -79,7 +93,6 @@ def test_agent_dismisses_confirms_and_never_sees_secrets():
         assert "Hunter2Secret" not in results[0]["content"]
         assert "server.js:4" in results[1]["content"]
         db = next(v for k, v in ids.items() if k.startswith("secret-db-url"))
-        sql = ids["sql-injection-concat"]
         return response(
             [
                 tool_use(
@@ -96,7 +109,7 @@ def test_agent_dismisses_confirms_and_never_sees_secrets():
                 tool_use(
                     "record_verdict",
                     {
-                        "finding_id": sql,
+                        "finding_id": ids["sql-injection-concat"],
                         "verdict": "confirm",
                         "severity": "high",
                         "reason": "req.query.id goes straight into the SQL string.",
@@ -104,22 +117,30 @@ def test_agent_dismisses_confirms_and_never_sees_secrets():
                     },
                     4,
                 ),
+                tool_use(
+                    "report_issue",
+                    {
+                        "title": "Anyone can place orders without signing in",
+                        "category": "security",
+                        "severity": "high",
+                        "detail": "POST /api/orders has no login check.",
+                        "fix": "Require a signed-in user before creating an order.",
+                        "evidence": [{"file": "server.js", "line": 7}],
+                    },
+                    5,
+                ),
             ]
         )
 
-    def triage(repo, findings):
-        client = ScriptedClient(
-            [turn1, turn2, response([NS(type="text", text="done")], "end_turn")]
-        )
-        return run_triage(client, repo, findings, fallbacks=False)
-
-    report = build_report(Repo.from_dict(FILES), triage=triage)
-    agent = report["agent"]
-    assert agent["ran"] and report["engine"]["triage"] == "agent"
-    assert [d["rule_id"] for d in agent["dismissed"]] == ["secret-db-url-password"]
+    report = build_report(Repo.from_dict(FILES), agent=agent([turn1, turn2]))
+    a = report["agent"]
+    assert a["ran"] and report["engine"]["triage"] == "agent"
+    assert [d["rule_id"] for d in a["dismissed"]] == ["secret-db-url-password"]
     assert not any(f["rule_id"] == "secret-db-url-password" for f in report["findings"])
     sql = next(f for f in report["findings"] if f["rule_id"] == "sql-injection-concat")
     assert sql["agent"]["verdict"] == "confirm"
+    found = next(f for f in report["findings"] if f["rule_id"] == "agent-found")
+    assert found["agent"]["verdict"] == "found" and found["line"] == 7
     assert report["scores"]["counts"]["critical"] == 0  # the dismissed secret no longer counts
     md = report_markdown(report, "x", {})
     assert "Dismissed by the AI agent" in md and "Confirmed by the AI agent" in md
@@ -129,14 +150,13 @@ def test_dismissal_without_evidence_is_refused():
     ids = {}
 
     def turn1(req):
-        ids.update(candidate_ids(req))
-        sql = ids["sql-injection-concat"]
+        ids.update({c["rule"]: c["finding_id"] for c in first_payload(req)["candidates"]})
         return response(
             [
                 tool_use(
                     "record_verdict",
                     {
-                        "finding_id": sql,
+                        "finding_id": ids["sql-injection-concat"],
                         "verdict": "dismiss",
                         "severity": "info",
                         "reason": "Looks fine.",
@@ -150,31 +170,119 @@ def test_dismissal_without_evidence_is_refused():
     def turn2(req):
         result = req["messages"][-1]["content"][0]
         assert result["is_error"] and "must cite" in result["content"]
-        return response([NS(type="text", text="I could not prove it.")], "end_turn")
+        return DONE
 
-    def triage(repo, findings):
-        return run_triage(ScriptedClient([turn1, turn2]), repo, findings, fallbacks=False)
-
-    report = build_report(Repo.from_dict(FILES), triage=triage)
+    report = build_report(Repo.from_dict(FILES), agent=agent([turn1, turn2]))
     assert any(f["rule_id"] == "sql-injection-concat" for f in report["findings"])
     assert report["agent"]["dismissed"] == []
 
 
+def test_feature_agent_overrides_model_judgement_with_evidence():
+    def features_turn(req):
+        keys = {f["feature"] for f in first_payload(req)}
+        assert {"item", "order"} <= keys, keys
+        return response(
+            [
+                tool_use(
+                    "record_feature",
+                    {
+                        "feature": "order",
+                        "importance": 92,
+                        "reason": "Takes customer orders: the business earns nothing without it.",
+                        "evidence": [{"file": "server.js", "line": 7}],
+                    },
+                    1,
+                ),
+                tool_use(
+                    "record_feature",
+                    {"feature": "item", "importance": 40, "reason": "No proof.", "evidence": []},
+                    2,
+                ),
+                tool_use(
+                    "record_link",
+                    {
+                        "source": "item",
+                        "target": "order",
+                        "probability": 0.7,
+                        "reason": "Orders reference items by id.",
+                        "evidence": [{"file": "server.js", "line": 8}],
+                    },
+                    3,
+                ),
+            ]
+        )
+
+    # Triage gets no verdicts (its first call answers 'done'), then the feature agent runs.
+    report = build_report(Repo.from_dict(FILES), agent=agent([DONE, features_turn]))
+    feats = {f["key"]: f for f in report["features"]}
+    assert feats["order"]["importance"] == 92 and feats["order"]["importance_by"] == "agent"
+    assert "model_score" in feats["order"]["importance_signals"]
+    assert feats["item"]["importance_by"] == "model"  # no evidence, so the model's guess stays
+    link = next(i for i in feats["item"]["impact"] if i["feature"] == "order")
+    assert link["probability"] == 0.7 and link["by"] == "agent"
+    assert report["engine"]["importance"] == "agent" and report["engine"]["impact"] == "agent"
+
+
+def test_fix_agent_patch_is_verified_by_rescan():
+    state = {}
+
+    def turn1(req):
+        issue = next(i for i in first_payload(req) if "SQL" in i["title"])
+        state["iid"] = issue["issue_id"]
+        bad = {
+            "issue_id": issue["issue_id"],
+            "summary": "Rename the variable.",
+            "edits": [{"file": "server.js", "find": "const q =", "replace": "const rows ="}],
+        }
+        return response([tool_use("propose_fix", bad, 1)])
+
+    def turn2(req):
+        note = req["messages"][-1]["content"][0]
+        assert note["is_error"] and "still finds" in note["content"]
+        good = {
+            "issue_id": state["iid"],
+            "summary": "Pass the id as a query parameter instead of building the SQL string.",
+            "edits": [
+                {
+                    "file": "server.js",
+                    "find": "pool.query(`SELECT * FROM items WHERE id = ${req.query.id}`)",
+                    "replace": "pool.query('SELECT * FROM items WHERE id = $1', [req.query.id])",
+                }
+            ],
+        }
+        return response([tool_use("propose_fix", good, 2)])
+
+    report = build_report(Repo.from_dict(FILES), agent=agent([DONE, DONE, turn1, turn2]))
+    fix = next(x for x in report["fixes"] if "SQL" in x["title"])
+    assert fix["verified"] is True and fix["attempts"] == 2
+    assert "pool.query('SELECT * FROM items WHERE id = $1', [req.query.id])" in fix["diff"]
+    assert report["engine"]["fixes"] == "agent"
+    assert "Hunter2Secret" not in json.dumps(report)
+    md = report_markdown(report, "x", {})
+    assert "## Fixes written by the AI agent" in md and "proven by re-scan" in md
+
+
+def test_edits_can_replace_a_masked_secret_but_never_write_one():
+    repo = Repo.from_dict({"db.js": "const url = 'postgres://u:S3cretPass9@db.acme.net/app';\n"})
+    shown = mask_secrets("db.js", repo.files["db.js"]).strip()
+    changed, err = apply_edits(
+        repo, [{"file": "db.js", "find": shown, "replace": "const url = process.env.DATABASE_URL;"}]
+    )
+    assert err is None and "S3cretPass9" not in changed["db.js"]
+    _, err = apply_edits(repo, [{"file": "db.js", "find": "const url", "replace": "[masked]"}])
+    assert err and "must not contain" in err
+
+
 def test_scan_finishes_when_the_agent_fails():
-    class Broken:
-        beta = NS(messages=NS(create=lambda **_: (_ for _ in ()).throw(TimeoutError())))
+    def boom(**_):
+        raise TimeoutError()
 
-    def triage(repo, findings):
-        return run_triage(Broken(), repo, findings, fallbacks=False)
-
-    report = build_report(Repo.from_dict(FILES), triage=triage)
+    broken = ShipgateAgent(client=NS(beta=NS(messages=NS(create=boom))), fallbacks=False)
+    report = build_report(Repo.from_dict(FILES), agent=broken)
     assert report["agent"]["ran"] is False and "unavailable" in report["agent"]["error"]
-    assert report["engine"]["triage"] == "off"
+    assert report["engine"]["triage"] == "off" and report["fixes"] == []
     assert any(f["rule_id"] == "sql-injection-concat" for f in report["findings"])
 
 
 def test_agent_is_off_without_an_api_key():
-    from app.agent.triage import make_runner
-
-    settings = NS(agent_enabled=True, anthropic_api_key=None)
-    assert make_runner(settings) is None
+    assert make_runner(NS(agent_enabled=True, anthropic_api_key=None)) is None

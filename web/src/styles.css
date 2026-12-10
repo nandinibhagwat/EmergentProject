@@ -528,3 +528,12 @@ table.clickable tbody tr:hover { background: var(--canvas); }
 .agent-card .dismissed { list-style: none; padding: 0; margin: 0; }
 .agent-card .dismissed li { padding: 0.6rem 0; border-top: 1px solid rgba(0, 0, 0, 0.06); }
 .agent-card .dismissed p { margin: 0.2rem 0 0; }
+.agent-by { margin-left: 0.4rem; font-size: 0.68rem; padding: 0.05rem 0.4rem; }
+.agent-fixes .agent-fix { border-top: 1px solid rgba(0, 0, 0, 0.06); padding: 0.6rem 0; }
+.agent-fixes .agent-fix summary { cursor: pointer; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.tag.verified { background: #e3f5e8; color: #1d6b34; }
+.tag.unverified { background: #fff1e0; color: #8a4b00; }
+pre.diff { background: #fbfbfd; border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 10px; padding: 0.8rem; overflow-x: auto; font-size: 0.78rem; line-height: 1.45; }
+pre.diff .add { background: #e6f6ea; color: #14532d; display: inline-block; min-width: 100%; }
+pre.diff .del { background: #fdecec; color: #7f1d1d; display: inline-block; min-width: 100%; }
+pre.diff .hunk { color: #6e6e73; }

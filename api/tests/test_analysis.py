@@ -294,6 +294,7 @@ def test_trained_models_are_loaded_from_json(tmp_path, monkeypatch):
             "impact": "model",
             "importance": "model",
             "triage": "off",
+            "fixes": "off",
         }
     finally:
         for fn in (secrets._secret_model, impact._trained_weights, importance._weights):

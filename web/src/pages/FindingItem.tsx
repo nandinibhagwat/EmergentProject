@@ -10,7 +10,8 @@ export function EffortBadge({ e }: { e: Finding["effort"] }) {
   return <span className={`effort effort-${e}`} title={`Effort to fix: ${EFFORT_TEXT[e]}`}>Effort {e} · {EFFORT_TEXT[e]}</span>;
 }
 
-const VERDICT_TEXT = { confirm: "Confirmed by the AI agent", downgrade: "Downgraded by the AI agent", dismiss: "Dismissed by the AI agent" } as const;
+const VERDICT_TEXT = { confirm: "Confirmed by the AI agent", downgrade: "Downgraded by the AI agent", dismiss: "Dismissed by the AI agent", found: "Found by the AI agent" } as const;
+const VERDICT_TAG = { confirm: "AI confirmed", downgrade: "AI downgraded", dismiss: "AI dismissed", found: "Found by AI" } as const;
 
 export function AgentNote({ a }: { a: AgentVerdict }) {
   return (
@@ -79,7 +80,7 @@ export function FindingItem({ f, extra, startOpen = false }: { f: Finding; extra
         <span className="chev" aria-hidden>{open ? "▾" : "▸"}</span>
         <Sev s={f.severity} />
         <span className="finding-title">{f.title}</span>
-        {f.agent && <span className={`tag agent-tag agent-${f.agent.verdict}`} title={f.agent.reason}>{f.agent.verdict === "confirm" ? "AI confirmed" : "AI downgraded"}</span>}
+        {f.agent && <span className={`tag agent-tag agent-${f.agent.verdict}`} title={f.agent.reason}>{VERDICT_TAG[f.agent.verdict]}</span>}
         {extra}
         <span className="muted small">{f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : f.category}</span>
       </button>

@@ -32,10 +32,10 @@ def build_report(
     osv_client: httpx.Client | None = None,
     live_runner=None,
     secret_scorer=None,
-    triage=None,
+    agent=None,
 ) -> dict:
     """`live_runner(routes, tables) -> LiveResult` runs live checks when a verified URL exists.
-    `triage(repo, findings) -> TriageResult` is the AI agent that verifies each finding."""
+    `agent` (app.agent.runner.ShipgateAgent) checks findings, judges features and writes fixes."""
     kwargs = {"secret_scorer": secret_scorer} if secret_scorer else {}
     static = run_static(repo, osv_client=osv_client, **kwargs)
     graph = build_feature_graph(repo, static.routes)
@@ -64,13 +64,25 @@ def build_report(
         ):
             f.feature = feature_key_for_path(f.evidence.split(" ", 2)[1])
 
-    agent_out = {"enabled": False}
-    if triage is not None:
-        agent_out = _run_agent(triage, repo, static)
+    agent_out: dict = {"enabled": agent is not None}
+    if agent is not None:
+        agent_out.update(_run_triage(agent, repo, static, graph))
 
     scores = grading_for(static, live)
 
     importance = {k: feature_importance(graph, k) for k in graph.features}
+    feature_result = None
+    if agent is not None:
+        feature_result = agent.features(repo, graph, {k: v.score for k, v in importance.items()})
+        for key, judged in feature_result.importance.items():
+            imp = importance[key]
+            imp.signals = {**imp.signals, "model_score": imp.score}
+            imp.score = float(judged["score"])
+            cited = ", ".join(f"{e['file']}:{e['line']}" for e in judged["evidence"])
+            imp.reasons = [judged["reason"] + (f" ({cited})" if cited else "")] + imp.reasons
+        _add_stats(agent_out, feature_result.stats)
+        agent_out["features_judged"] = len(feature_result.importance)
+        agent_out["links_judged"] = len(feature_result.links)
     features_out = []
     for key, feat in graph.features.items():
         own = [f for f in static.findings if f.feature == key]
@@ -100,6 +112,9 @@ def build_report(
                 "importance": importance[key].score,
                 "importance_signals": importance[key].signals,
                 "importance_reasons": importance[key].reasons,
+                "importance_by": "agent"
+                if feature_result and key in feature_result.importance
+                else "model",
                 "security": sec,
                 "security_grade": grading.letter(sec),
                 "quality": round(qual, 1),
@@ -109,6 +124,10 @@ def build_report(
                 "impact": [asdict(i) for i in impacts],
             }
         )
+    if feature_result is not None:
+        from app.agent.features import apply_links
+
+        apply_links(features_out, feature_result)
     features_out.sort(
         key=lambda x: ({"broken": 0, "at_risk": 1, "ok": 2}[x["status"]], -x["importance"])
     )
@@ -159,6 +178,35 @@ def build_report(
         [f for i, f in enumerate(static.findings) if i not in top]
     )
 
+    fixes_out = []
+    if agent is not None:
+        targets = [r["finding"] for r in priorities if r["bucket"] in ("fix_now", "fix_soon")]
+        fix_result = agent.fixes(repo, static.findings, targets)
+        _add_stats(agent_out, fix_result.stats)
+        for i, fix in fix_result.fixes.items():
+            f = static.findings[i]
+            fixes_out.append(
+                {
+                    "finding": i,
+                    "fingerprint": findings_out[i]["fingerprint"],
+                    "title": f.title,
+                    "severity": f.severity,
+                    "file": f.file,
+                    "line": f.line,
+                    **fix,
+                }
+            )
+        order_of = {r["finding"]: n for n, r in enumerate(priorities)}
+        fixes_out.sort(key=lambda x: order_of.get(x["finding"], 999))
+        agent_out["fixes_written"] = len(fixes_out)
+        agent_out["fixes_verified"] = sum(1 for x in fixes_out if x["verified"] is True)
+    if agent is not None:
+        agent_out["ran"] = bool(
+            agent_out.get("checked_any")
+            or agent_out.get("features_judged")
+            or agent_out.get("fixes_written")
+        )
+
     return {
         "version": REPORT_VERSION,
         "scores": scores,
@@ -169,8 +217,9 @@ def build_report(
         "routes": [asdict(r) for r in static.routes],
         "metrics": static.metrics,
         "priorities": priorities,
-        "engine": {**engines(), "triage": "agent" if agent_out.get("ran") else "off"},
+        "engine": _engine(agent_out),
         "agent": agent_out,
+        "fixes": fixes_out,
         "live": None
         if live is None
         else {
@@ -181,33 +230,55 @@ def build_report(
     }
 
 
-def _run_agent(triage, repo: Repo, static) -> dict:
-    """Let the AI agent confirm, downgrade or dismiss each finding, then redo the
-    deploy checks so they count only what the agent kept."""
+def _add_stats(out: dict, stats) -> None:
+    out["turns"] = out.get("turns", 0) + stats.turns
+    out["input_tokens"] = out.get("input_tokens", 0) + stats.input_tokens
+    out["output_tokens"] = out.get("output_tokens", 0) + stats.output_tokens
+    out["seconds"] = round(out.get("seconds", 0) + stats.seconds, 1)
+    if stats.error and not out.get("error"):
+        out["error"] = stats.error
+    if stats.stopped != "done":
+        out.setdefault("notes", []).append(stats.stopped)
+
+
+def _engine(agent_out: dict) -> dict:
+    """Which engine decided each part of the report."""
+    out = {**engines(), "triage": "agent" if agent_out.get("checked_any") else "off"}
+    if agent_out.get("features_judged"):
+        out["importance"] = "agent"
+    if agent_out.get("links_judged"):
+        out["impact"] = "agent"
+    out["fixes"] = "agent" if agent_out.get("fixes_written") else "off"
+    return out
+
+
+def _run_triage(agent, repo: Repo, static, graph) -> dict:
+    """Let the AI agent confirm, downgrade or dismiss each finding and add what the
+    rules missed, then redo the deploy checks so they count only what it kept."""
     from app.agent.triage import apply_verdicts
     from app.analysis import deploy
 
-    result = triage(repo, static.findings)
+    result = agent.triage(repo, static.findings, static.routes)
     kept, dismissed = apply_verdicts(static.findings, result)
+    assign_findings(graph, result.new_issues, repo)
     code_findings = [f for f in kept if f.category != "deploy"]
     static.checks = deploy.run_checks(repo, code_findings, static.routes)
     static.findings = dedupe(code_findings + deploy.checks_to_findings(static.checks))
     verdicts = [v["verdict"] for v in result.verdicts.values()]
-    return {
-        "enabled": True,
-        "ran": bool(result.verdicts),
+    out = {
         "model": result.model,
         "checked": result.checked,
+        "checked_any": bool(result.verdicts or result.new_issues),
         "confirmed": verdicts.count("confirm"),
         "downgraded": verdicts.count("downgrade"),
         "dismissed": dismissed,
+        "found": len(result.new_issues),
         "unchecked": result.checked - len(result.verdicts),
-        "turns": result.turns,
-        "input_tokens": result.input_tokens,
-        "output_tokens": result.output_tokens,
-        "stopped": result.stopped,
-        "error": result.error,
+        "stopped": result.stats.stopped,
+        "error": result.stats.error,
     }
+    _add_stats(out, result.stats)
+    return out
 
 
 def grading_for(static, live: LiveResult | None) -> dict:

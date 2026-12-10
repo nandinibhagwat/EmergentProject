@@ -73,7 +73,21 @@ export type Finding = {
   agent?: AgentVerdict | null;
 };
 export type Evidence = { file: string; line: number };
-export type AgentVerdict = { verdict: "confirm" | "downgrade" | "dismiss"; from_severity: Severity | null; reason: string; evidence: Evidence[] };
+export type AgentVerdict = { verdict: "confirm" | "downgrade" | "dismiss" | "found"; from_severity: Severity | null; reason: string; evidence: Evidence[] };
+export type AgentFix = {
+  finding: number;
+  fingerprint: string;
+  title: string;
+  severity: Severity;
+  file: string | null;
+  line: number | null;
+  summary: string;
+  diff: string;
+  files: string[];
+  verified: boolean | null;
+  check: string;
+  attempts: number;
+};
 export type AgentRun = {
   enabled: boolean;
   ran?: boolean;
@@ -83,13 +97,19 @@ export type AgentRun = {
   downgraded?: number;
   unchecked?: number;
   dismissed?: { rule_id: string; title: string; severity: Severity; file: string | null; line: number | null; reason: string; evidence: Evidence[] }[];
+  found?: number;
+  features_judged?: number;
+  links_judged?: number;
+  fixes_written?: number;
+  fixes_verified?: number;
+  seconds?: number;
   turns?: number;
   input_tokens?: number;
   output_tokens?: number;
   stopped?: string;
   error?: string | null;
 };
-export type Impact = { feature: string; probability: number; path: string[]; reasons: string[] };
+export type Impact = { feature: string; probability: number; path: string[]; reasons: string[]; by?: "agent" | "model"; model_probability?: number | null };
 export type Feature = {
   key: string;
   name: string;
@@ -100,6 +120,7 @@ export type Feature = {
   importance: number;
   importance_signals: Record<string, number>;
   importance_reasons: string[];
+  importance_by?: "agent" | "model";
   security: number;
   security_grade: string;
   quality: number;
@@ -134,8 +155,9 @@ export type Report = {
   routes: { method: string; path: string; file: string; line: number; framework: string; has_auth: boolean; kind: string }[];
   metrics: Record<string, number | string | null>;
   priorities: Priority[];
-  engine?: Record<"secret" | "impact" | "importance", "model" | "rules"> & { triage?: "agent" | "off" };
+  engine?: Record<"secret" | "impact" | "importance", "model" | "rules" | "agent"> & { triage?: "agent" | "off"; fixes?: "agent" | "off" };
   agent?: AgentRun;
+  fixes?: AgentFix[];
   live: { reachable: boolean; pass_rate: number | null; pages: { url: string; status: number | null; ms: number | null; title: string | null }[] } | null;
   verdict?: { verdict: "pass" | "block"; reasons: string[] };
 };
