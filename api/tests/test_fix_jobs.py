@@ -251,3 +251,85 @@ def test_plan_respects_the_budget_and_skips_fixed_and_fileless_findings():
     }
     planned, left = jobs.plan_auto(report, budget=1, group_max=5)
     assert planned == [("f0", 10.0)] and left == 2  # f4, f5 beyond the budget
+
+
+def test_the_repos_own_ci_result_on_the_fix_pr_is_shown_and_kept(signed_up, monkeypatch):
+    from app.routers import fixes as fixes_router
+
+    c, _ = signed_up()
+    p = _project(c)
+    scan_id = _scan(c, p, monkeypatch, files())
+    _drain_fixes(fixer([]), files())
+    fix = next(x for x in c.get(f"/api/scans/{scan_id}").json()["report"]["fixes"])
+    fp = fix["fingerprint"]
+    assert c.get(f"/api/scans/{scan_id}/fixes/{fp}/tests").status_code == 409  # no PR yet
+    monkeypatch.setattr(
+        fixes_router,
+        "open_fix_pr",
+        lambda **kw: {
+            "url": "https://github.com/acme/shop/pull/7",
+            "number": 7,
+            "branch": "b",
+            "base": "main",
+        },
+    )
+    r = c.post(
+        f"/api/scans/{scan_id}/fixes/{fp}/apply",
+        json={"approved": True, "approval_key": fix["approval_key"], "github_token": "x" * 40},
+    )
+    assert r.status_code == 200, r.text
+
+    answers = [{"state": "pending", "checks": [], "sha": "s1"}]
+    answers.append(
+        {
+            "state": "passed",
+            "checks": [{"name": "test", "state": "passed", "url": None}],
+            "sha": "s1",
+        }
+    )
+    monkeypatch.setattr("app.routers.fix_jobs.pr_tests", lambda url, n, tok: answers.pop(0))
+    assert c.get(f"/api/scans/{scan_id}/fixes/{fp}/tests").json()["state"] == "pending"
+    assert c.get(f"/api/scans/{scan_id}/fixes/{fp}/tests").json()["state"] == "passed"
+    kept = next(x for x in c.get(f"/api/scans/{scan_id}").json()["report"]["fixes"])
+    assert kept["applied"]["tests"]["state"] == "passed"  # final results are kept
+
+    from app.scans.pr_checks import ChecksError
+
+    def down(*_a):
+        raise ChecksError("GitHub is down")
+
+    monkeypatch.setattr("app.routers.fix_jobs.pr_tests", down)
+    r = c.get(f"/api/scans/{scan_id}/fixes/{fp}/tests").json()
+    assert r["state"] == "passed" and r["stale"]
+
+
+def test_pr_checks_combine_check_runs_and_statuses():
+    import httpx
+
+    from app.scans.pr_checks import pr_tests, summarise
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        if path.endswith("/pulls/7"):
+            return httpx.Response(200, json={"head": {"sha": "abc"}})
+        if path.endswith("/check-runs"):
+            return httpx.Response(
+                200,
+                json={
+                    "check_runs": [
+                        {"name": "tests", "status": "completed", "conclusion": "success"},
+                        {"name": "lint", "status": "completed", "conclusion": "failure"},
+                    ]
+                },
+            )
+        if path.endswith("/statuses"):
+            return httpx.Response(200, json=[{"context": "ci/old", "state": "success"}])
+        return httpx.Response(404)
+
+    r = pr_tests("https://github.com/acme/shop", 7, transport=httpx.MockTransport(handler))
+    assert r["state"] == "failed" and r["sha"] == "abc" and len(r["checks"]) == 3
+    assert summarise([], [])["state"] == "none"
+    running = [{"name": "t", "status": "in_progress", "conclusion": None}]
+    assert summarise(running, [])["state"] == "pending"
+    newest_first = [{"context": "ci", "state": "success"}, {"context": "ci", "state": "failure"}]
+    assert summarise([], newest_first)["state"] == "passed"

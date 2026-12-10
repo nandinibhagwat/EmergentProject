@@ -127,7 +127,14 @@ export type Tradeoffs = {
   items: { kind: TradeoffKind; text: string; by: "agent" | "check" }[];
   from_agent: boolean;
 };
-export type AppliedFix = { url: string; number: number; branch: string; base: string; at: string; risk?: string | null };
+export type AppliedFix = { url: string; number: number; branch: string; base: string; at: string; risk?: string | null; tests?: PrTests };
+export type PrTests = {
+  state: "passed" | "failed" | "pending" | "none" | "unknown";
+  checks: { name: string; state: "passed" | "failed" | "pending"; url: string | null }[];
+  sha?: string;
+  error?: string;
+  stale?: string;
+};
 export type AgentRun = {
   enabled: boolean;
   ran?: boolean;
@@ -302,6 +309,8 @@ export const api = {
     request<AppliedFix>("POST", `/scans/${scanId}/fixes/${encodeURIComponent(fingerprint)}/apply`, { approved: true, approval_key, github_token }),
   generateFix: (scanId: string, fingerprint: string) =>
     request<FixJob>("POST", `/scans/${scanId}/findings/${encodeURIComponent(fingerprint)}/fix`),
+  fixTests: (scanId: string, fingerprint: string) =>
+    request<PrTests>("GET", `/scans/${scanId}/fixes/${encodeURIComponent(fingerprint)}/tests`),
   fixJobs: (scanId: string) => request<FixJob[]>("GET", `/scans/${scanId}/fix-jobs`),
   tokens: (projectId: string) => request<Token[]>("GET", `/projects/${projectId}/tokens`),
   createToken: (projectId: string, name: string) =>

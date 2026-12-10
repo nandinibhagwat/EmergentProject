@@ -10,7 +10,8 @@ from app.agent.runner import provider
 from app.autofix.jobs import fixable, fixed_fingerprints, request_fix
 from app.config import get_settings
 from app.deps import user_db
-from app.models import FixJob, Scan
+from app.models import FixJob, Project, Scan
+from app.scans.pr_checks import FINAL, ChecksError, pr_tests
 
 router = APIRouter(prefix="/api", tags=["fixes"])
 
@@ -61,3 +62,33 @@ def list_fix_jobs(scan_id: UUID, db: Session = Depends(user_db)) -> list[dict]:
         select(FixJob).where(FixJob.scan_id == scan_id).order_by(FixJob.created_at)
     ).all()
     return [_job_out(j) for j in jobs]
+
+
+@router.get("/scans/{scan_id}/fixes/{fingerprint}/tests")
+def fix_pr_tests(scan_id: UUID, fingerprint: str, db: Session = Depends(user_db)) -> dict:
+    """Your repository's own CI on the pull request Fix it opened for this fix.
+
+    A final result (passed, failed, no CI) for the PR's current commit is kept in the
+    report, so GitHub is asked again only while the checks are running or after a push."""
+    scan = db.get(Scan, scan_id)
+    if scan is None or not scan.report:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Scan not found")
+    fixes = list(scan.report.get("fixes") or [])
+    n = next((i for i, f in enumerate(fixes) if f.get("fingerprint") == fingerprint), None)
+    if n is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Fix not found")
+    applied = fixes[n].get("applied")
+    if not applied:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="No pull request was opened yet.")
+    project = db.get(Project, scan.project_id)
+    try:
+        result = pr_tests(project.repo_url, applied["number"], get_settings().github_token)
+    except ChecksError as exc:
+        kept = applied.get("tests")
+        if kept:
+            return {**kept, "stale": str(exc)}
+        return {"state": "unknown", "checks": [], "error": str(exc)}
+    if result["state"] in FINAL and applied.get("tests") != result:
+        fixes[n] = {**fixes[n], "applied": {**applied, "tests": result}}
+        scan.report = {**scan.report, "fixes": fixes}
+    return result

@@ -681,3 +681,5 @@ button.primary.wrong { background: var(--bad); border-color: var(--bad); color: 
 .fix-ready { margin-top: 0.5rem; display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
 .queue-status { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; color: var(--muted); }
 .spinner.sm { width: 14px; height: 14px; margin: 0; border-width: 2px; display: inline-block; vertical-align: middle; }
+.pr-tests { margin-top: 0.5rem; display: block; }
+.pr-tests ul { margin: 0.3rem 0 0 1rem; }
