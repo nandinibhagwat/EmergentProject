@@ -85,7 +85,7 @@ function AgentSummary({ a }: { a: AgentRun }) {
       </p>
       {(a.features_judged || a.fixes_written) ? (
         <p>
-          {a.features_judged ? <>It judged the importance of <b>{a.features_judged} feature{a.features_judged === 1 ? "" : "s"}</b> and {a.links_judged ?? 0} links between them from the code. </> : null}
+          {a.features_judged ? <>It judged the importance of <b>{a.features_judged} feature{a.features_judged === 1 ? "" : "s"}</b> and {a.links_judged ?? 0} link{a.links_judged === 1 ? "" : "s"} between them from the code. </> : null}
           {a.fixes_written ? <>It wrote <b>{a.fixes_written} fix{a.fixes_written === 1 ? "" : "es"}</b>, {a.fixes_verified ?? 0} proven by a re-scan (see Fix plan).</> : null}
         </p>
       ) : null}
@@ -174,9 +174,12 @@ export default function Overview({ report: r }: { report: Report }) {
                 </li>
               ))}
             </ol>
-            {after != null && after > r.scores.security && (
+            {after != null && after > r.scores.security && fixes.some(({ f }) => f.category === "security") && (
               <p className="callout small">
-                Fixing these {fixes.length} raises the security score from <b>{Math.round(r.scores.security)}</b> to about <b>{Math.round(after)}</b>
+                Fixing {(() => {
+                  const n = fixes.filter(({ f }) => f.category === "security").length;
+                  return n === fixes.length ? (n === 1 ? "this" : `these ${n}`) : n === 1 ? "the security issue above" : `the ${n} security issues above`;
+                })()} raises the security score from <b>{Math.round(r.scores.security)}</b> to about <b>{Math.round(after)}</b>
                 {fixes.every(({ f }) => f.effort) && ` (effort: ${fixes.map(({ f }) => EFFORT_TEXT[f.effort!]).join(", ")})`}.
               </p>
             )}
@@ -188,7 +191,7 @@ export default function Overview({ report: r }: { report: Report }) {
       <div className="viz-grid">
         <section className="card">
           <h2>Issues by severity</h2>
-          <p className="muted small">{r.findings.length} issues in total. Critical and high are the ones attackers use.</p>
+          <p className="muted small">{r.findings.length} issue{r.findings.length === 1 ? "" : "s"} in total. Critical and high are the ones attackers use.</p>
           <SeverityBar counts={r.scores.counts} />
         </section>
         <section className="card">

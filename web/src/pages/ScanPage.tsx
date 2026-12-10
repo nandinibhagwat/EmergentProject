@@ -158,7 +158,7 @@ const BUCKETS = [
   ["safe_to_skip", "Safe to skip for now", "Minor issues in low-importance features. Fixing them costs more than it saves today."],
 ] as const;
 
-function AgentFixes({ fixes, rejected }: { fixes: AgentFix[]; rejected: { title: string; why: string }[] }) {
+function AgentFixes({ fixes, rejected }: { fixes: AgentFix[]; rejected: { title: string; why: string; history?: string[] }[] }) {
   return (
     <section className="card agent-fixes">
       <h2>Fixes written by the AI agent</h2>
@@ -166,7 +166,12 @@ function AgentFixes({ fixes, rejected }: { fixes: AgentFix[]; rejected: { title:
       {rejected.length > 0 && (
         <ul className="small plain">
           {rejected.map((r) => (
-            <li key={r.title} className="muted">Fix for <b>{r.title}</b> thrown away: it failed the code check ({r.why})</li>
+            <li key={r.title} className="muted">
+              Fix for <b>{r.title}</b> thrown away: {r.why}
+              {r.history && r.history.length > 0 && (
+                <ol>{r.history.map((h, i) => <li key={i}>{h}</li>)}</ol>
+              )}
+            </li>
           ))}
         </ul>
       )}
@@ -179,6 +184,7 @@ function AgentFixes({ fixes, rejected }: { fixes: AgentFix[]; rejected: { title:
             </span>
           </summary>
           <p>{x.summary}</p>
+          {x.follow_up && <p className="callout small"><b>Also do this:</b> {x.follow_up}</p>}
           {x.history && x.history.length > 1 ? (
             <ol className="muted small">
               {x.history.map((h, i) => <li key={i}>{h}</li>)}

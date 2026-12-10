@@ -230,7 +230,7 @@ def _record(
         "evidence": evidence,
     }
     left = len(allowed - result.verdicts.keys())
-    return f"Recorded.{note} {left} candidate(s) left without a verdict.", False
+    return f"Recorded.{note} {left} left without a verdict.", False
 
 
 def _report(

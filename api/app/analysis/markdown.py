@@ -1,5 +1,7 @@
 """A scan report as a Markdown document people can attach to a ticket or a PR."""
 
+from app.analysis.text import plural
+
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 EFFORT = {"S": "under an hour", "M": "a few hours", "L": "a day or more"}
 
@@ -34,9 +36,11 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
 
     crit, high = s["counts"].get("critical", 0), s["counts"].get("high", 0)
     if crit:
-        answer = f"**Not yet.** {crit} critical and {high} high-severity issues."
+        answer = f"**Not yet.** {crit} critical and {plural(high, 'high-severity issue')}."
+        if not high:
+            answer = f"**Not yet.** {plural(crit, 'critical issue')}."
     elif high:
-        answer = f"**Risky.** No critical issues, but {high} high-severity issues."
+        answer = f"**Risky.** No critical issues, but {plural(high, 'high-severity issue')}."
     else:
         answer = "**Yes.** No critical or high-severity issues."
     w("## Can I ship this?")
@@ -68,16 +72,16 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
         dismissed = agent.get("dismissed") or []
         w(
             f"Checking each finding: **AI agent ({agent.get('model')})**. It read the code behind "
-            f"{agent.get('checked')} serious findings: {agent.get('confirmed')} confirmed, "
+            f"{plural(agent.get('checked') or 0, 'serious finding')}: {agent.get('confirmed')} confirmed, "
             f"{agent.get('downgraded')} downgraded, {len(dismissed)} dismissed as false alarms."
             + (
-                f" It also found {agent['found']} issue(s) the rules missed."
+                f" It also found {plural(agent['found'], 'issue')} the rules missed."
                 if agent.get("found")
                 else ""
             )
             + (
-                f" It judged {agent['features_judged']} features from the code"
-                f" and wrote {agent.get('fixes_written', 0)} fix(es),"
+                f" It judged {plural(agent['features_judged'], 'feature')} from the code"
+                f" and wrote {plural(agent.get('fixes_written', 0), 'fix')},"
                 f" {agent.get('fixes_verified', 0)} proven by a re-scan."
                 if agent.get("features_judged") or agent.get("fixes_written")
                 else ""
@@ -134,9 +138,16 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             w(f"{i}. **[{f['severity']}] {f['title']}**{where}{effort}")
             w(f"   - Fix: {f['fix']}")
         after = s.get("security_after_top3")
-        if after is not None and after > s["security"]:
+        n_sec = s.get("security_items_in_top3", 0)
+        if after is not None and after > s["security"] and n_sec:
+            which = "this security issue" if n_sec == 1 else f"these {n_sec} security issues"
+            if n_sec == len(top):
+                which = "these" if n_sec > 1 else "this"
             w("")
-            w(f"Fixing these raises security from {round(s['security'])} to about {round(after)}.")
+            w(
+                f"Fixing {which} raises the security score from {round(s['security'])} "
+                f"to about {round(after)}."
+            )
         w("")
 
     fixes = report.get("fixes") or []
@@ -149,9 +160,13 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
         )
         w("")
         for r in rejected:
-            w(f"- Fix for **{r['title']}** thrown away: it failed the code check ({r['why']})")
-        if rejected:
+            w(f"### {r['title']} (fix thrown away)")
+            w(f"No fix is shown because it failed the checks: {r['why']}")
             w("")
+            for n, note in enumerate(r.get("history") or [], 1):
+                w(f"- Attempt {n}: {note}")
+            if r.get("history"):
+                w("")
         for x in fixes:
             state = {True: "proven by re-scan", False: "re-scan still flags it"}.get(
                 x["verified"], "applied cleanly"
@@ -159,6 +174,9 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             w(f"### {x['title']} ({state})")
             w(x["summary"])
             w("")
+            if x.get("follow_up"):
+                w(f"**Also do this:** {x['follow_up']}")
+                w("")
             tries = x.get("history") or ([x["check"]] if x.get("check") else [])
             for n, note in enumerate(tries, 1):
                 w(f"- Attempt {n}: {note}" if len(tries) > 1 else f"- Check: {note}")

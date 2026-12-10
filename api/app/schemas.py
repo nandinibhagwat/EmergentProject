@@ -138,6 +138,7 @@ class GatePolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     block_on_critical: bool = True
+    block_on_secret: bool = True
     min_security: int = Field(default=60, ge=0, le=100)
     block_on_new_high: bool = True
     block_on_regression: bool = True

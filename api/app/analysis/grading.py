@@ -1,6 +1,7 @@
 """Scores and letter grades, following the Shipgate plan (section 4)."""
 
 from app.analysis.model import CheckResult, Finding
+from app.analysis.text import plural
 
 SEVERITY_WEIGHT = {"critical": 40, "high": 20, "medium": 8, "low": 2, "info": 0}
 
@@ -47,10 +48,13 @@ def security_note(findings: list[Finding], score: float) -> str:
     ]
     if penalty >= 100:
         parts.append(
-            f"Here the {len(sec)} security issues take off about {penalty} points, so it bottoms out at 0."
+            f"Here the {plural(len(sec), 'security issue')} take{'s' if len(sec) == 1 else ''} off about {penalty} points, so it bottoms out at 0."
         )
     else:
-        parts.append(f"Here the {len(sec)} security issues take off about {penalty} points.")
+        parts.append(
+            f"Here the {plural(len(sec), 'security issue')} take{'s' if len(sec) == 1 else ''}"
+            f" off about {penalty} points."
+        )
     if (
         any(f.rule_id.startswith("secret-") and f.severity == "critical" for f in sec)
         and score <= 40

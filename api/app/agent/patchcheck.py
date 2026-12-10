@@ -99,6 +99,25 @@ def _pyflakes(path: str, text: str) -> Counter:
     return found
 
 
+def _where(path: str, text: str, message: str) -> str:
+    """Line number and code for a pyflakes message, so the agent can find it."""
+    try:
+        from pyflakes import checker
+
+        tree = ast.parse(text)
+    except (ImportError, SyntaxError):
+        return message
+    lines = text.splitlines()
+    for m in checker.Checker(tree, filename=path).messages:
+        if m.message % m.message_args == message:
+            code = lines[m.lineno - 1].strip()[:120] if 0 < m.lineno <= len(lines) else ""
+            hint = ""
+            if type(m).__name__ in ("UndefinedName", "UndefinedLocal"):
+                hint = " (pass it in as a parameter, or define it before use)"
+            return f"line {m.lineno}: {message}{hint}: `{code}`"
+    return message
+
+
 def _added_lines(old: str, new: str) -> list[str]:
     diff = difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
     return [ln[1:] for ln in diff if ln.startswith("+") and not ln.startswith("+++")]
@@ -132,7 +151,7 @@ def check_patch(repo: Repo, changed: dict[str, str]) -> list[str]:
                 continue
             extra = _pyflakes(path, new) - _pyflakes(path, old)
             for (_kind, message), _n in sorted(extra.items())[:3]:
-                problems.append(f"{path}: {message}.")
+                problems.append(f"{path} {_where(path, new, message)}.")
         elif lower.endswith(JS_EXT + TS_EXT + TSX_EXT):
             error = _js_error(path, new)
             if error and not _js_error(path, old):
@@ -151,6 +170,7 @@ def check_patch(repo: Repo, changed: dict[str, str]) -> list[str]:
             uses = sum(len(re.findall(rf"\b{re.escape(name)}\b", t)) for t in patched.values())
             if uses < 2:
                 problems.append(
-                    f"{path}: the new function {name} is never called; use it or remove it."
+                    f"{path}: the new function {name} is never called; call it where the old "
+                    "code was (and delete the old copy), or remove it."
                 )
     return problems

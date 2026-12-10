@@ -236,7 +236,7 @@ function PreviewSettings({ project, onChange }: { project: Project; onChange: (p
   );
 }
 
-const DEFAULT_POLICY: GatePolicy = { block_on_critical: true, min_security: 60, block_on_new_high: true, block_on_regression: true };
+const DEFAULT_POLICY: GatePolicy = { block_on_critical: true, block_on_secret: true, min_security: 60, block_on_new_high: true, block_on_regression: true };
 
 function GateSettings({ project, canAdmin, onChange }: { project: Project; canAdmin: boolean; onChange: (p: Project) => void }) {
   const [policy, setPolicy] = useState<GatePolicy>({ ...DEFAULT_POLICY, ...project.gate_policy });
@@ -265,6 +265,7 @@ function GateSettings({ project, canAdmin, onChange }: { project: Project; canAd
       <p className="muted">Each scan ends with a verdict: <b>ready to ship</b> or <b>blocked</b>. Your CI can fail the build on a block.</p>
       <form onSubmit={save} className="gate-form">
         {box("block_on_critical", "Block when any critical issue is found")}
+        {box("block_on_secret", "Block when a hard-coded secret of high severity or above is found")}
         {box("block_on_new_high", "Block when a new high or critical issue appears since the last scan")}
         {box("block_on_regression", "Block when a feature that worked before is now broken or at risk")}
         <label className="inline">

@@ -47,6 +47,8 @@ and remove the old copy. Do not leave unused helpers.
 environment variable with no fallback, and stop with a clear error at startup when \
 it is missing (Python: os.environ["NAME"] or raise; Node: throw if \
 process.env.NAME is unset).
+- If the code starts reading a new environment variable, add it to the project's \
+env template (.env.example or similar) with an empty or <placeholder> value.
 - Only change what the issue needs; do not rename or reformat unrelated code.
 - For a complex function, the issue gives the complexity limit and how it is counted. \
 Aim well below the limit, and keep each new helper below it too; the re-scan tells \
@@ -97,16 +99,21 @@ class FixResult:
     fixes: dict[int, dict] = field(default_factory=dict)
     # issue -> why its last proposal failed the code check (only when no fix was kept)
     rejected: dict[int, str] = field(default_factory=dict)
+    history: dict[int, list[str]] = field(default_factory=dict)  # attempts of rejected fixes
     stats: LoopStats = field(default_factory=LoopStats)
 
 
-def _locate(original: str, find: str) -> tuple[int, int] | None:
+def _locate(original: str, find: str) -> re.Match | None:
     """Where `find` (which may hold [masked] placeholders) occurs exactly once."""
-    pattern = ".+?".join(re.escape(part) for part in find.split(MASK))
-    matches = list(re.finditer(pattern, original, flags=re.S))
+    parts = find.split(MASK)
+    # A hidden value is one line long; at the end of the snippet it runs to the line end.
+    pattern = "([^\n]+?)".join(re.escape(part) for part in parts)
+    if len(parts) > 1 and parts[-1] == "":
+        pattern += r"(?=\r?\n|$)"
+    matches = list(re.finditer(pattern, original))
     if len(matches) != 1:
         return None
-    return matches[0].span()
+    return matches[0]
 
 
 def apply_edits(repo: Repo, edits: list[dict]) -> tuple[dict[str, str], str | None]:
@@ -116,21 +123,25 @@ def apply_edits(repo: Repo, edits: list[dict]) -> tuple[dict[str, str], str | No
         path, find, replace = e.get("file"), e.get("find") or "", e.get("replace") or ""
         if path not in repo.files:
             return {}, f"No file named {path}."
-        if MASK in replace:
+        if replace.count(MASK) > find.count(MASK):
             return (
                 {},
-                "The replacement must not contain [masked]; read secrets from the environment.",
+                "The replacement may only keep the [masked] values its snippet already holds; "
+                "never add one. Read new secrets from the environment.",
             )
         if not find.strip():
             return {}, "Each edit needs a snippet to find."
         text = changed.get(path, repo.files[path])
-        span = _locate(text, find)
-        if span is None:
+        match = _locate(text, find)
+        if match is None:
             return (
                 {},
                 f"The snippet to find in {path} must appear exactly once; copy it from read_file.",
             )
-        changed[path] = text[: span[0]] + replace + text[span[1] :]
+        parts = replace.split(MASK)  # masked values the snippet held, kept where they were
+        hidden = list(match.groups())
+        replace = parts[0] + "".join(h + p for h, p in zip(hidden, parts[1:], strict=False))
+        changed[path] = text[: match.start()] + replace + text[match.end() :]
     return changed, None
 
 
@@ -173,6 +184,76 @@ def verify(repo: Repo, changed: dict[str, str], target: Finding) -> tuple[bool |
     return True, "Re-scan passed: the issue is gone and nothing new and serious appeared."
 
 
+ENV_TEMPLATES = re.compile(
+    r"(^|/)(\.env\.(example|sample|template|dist)|example\.env|env\.example)$"
+)
+ENV_READ = re.compile(
+    r"os\.environ\[\s*['\"]([A-Z][A-Z0-9_]*)['\"]|os\.environ\.get\(\s*['\"]([A-Z][A-Z0-9_]*)['\"]"
+    r"|os\.getenv\(\s*['\"]([A-Z][A-Z0-9_]*)['\"]|process\.env\.([A-Z][A-Z0-9_]*)"
+    r"|process\.env\[\s*['\"]([A-Z][A-Z0-9_]*)['\"]"
+)
+
+
+def _env_names(text: str) -> set[str]:
+    return {next(g for g in m.groups() if g) for m in ENV_READ.finditer(text)}
+
+
+def env_template_problems(repo: Repo, changed: dict[str, str]) -> list[str]:
+    """Variables the change starts reading that the project's env template does not list."""
+    templates = [p for p in repo.files if ENV_TEMPLATES.search(p)]
+    if not templates:
+        return []
+    listed = set()
+    for p in templates:
+        listed |= set(
+            re.findall(
+                r"(?m)^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=", changed.get(p, repo.files[p])
+            )
+        )
+    new = set()
+    for p, text in changed.items():
+        new |= _env_names(text) - _env_names(repo.files.get(p, ""))
+    missing = sorted(new - listed)
+    if not missing:
+        return []
+    it = "it" if len(missing) == 1 else "them"
+    return [
+        f"The code now needs {', '.join(missing)}, which {templates[0]} does not list. Add "
+        f"{it} there with an empty or <placeholder> value (e.g. {missing[0]}=) so whoever "
+        f"deploys knows to set {it}."
+    ]
+
+
+ROTATE_NOTE = (
+    "The old value is still in your git history, so treat it as leaked: create a new one, "
+    "set it in your host's environment, and revoke the old one."
+)
+
+
+def _follow_up(f: Finding) -> str | None:
+    from app.analysis.explain import family
+
+    return ROTATE_NOTE if family(f.rule_id, f.category)[0] == "Secrets" else None
+
+
+def _left(targets, result: "FixResult", attempts: dict, history: dict) -> str | None:
+    """What is still open, said back to the model when it stops early."""
+    open_ = []
+    for i in targets:
+        if result.fixes.get(i, {}).get("verified") is True:
+            continue
+        if attempts.get(i, 0) >= MAX_ATTEMPTS:
+            continue
+        last = (history.get(i) or ["no fix proposed yet"])[-1]
+        open_.append(f"issue {i}: {last}")
+    if not open_:
+        return None
+    return (
+        "Not finished. Use your remaining attempt on each of these, fixing exactly what the "
+        "check said, or reply that it cannot be fixed in code:\n" + "\n".join(open_)
+    )
+
+
 def _measure_note(f: Finding) -> dict:
     """For complexity issues: the limit to reach and how it is counted."""
     if f.rule_id != "complex-function" or not f.file:
@@ -185,6 +266,21 @@ def _measure_note(f: Finding) -> dict:
             f"you add must stay under it too. {COMPLEXITY_RULE}"
         )
     }
+
+
+def _complexity_summary(repo: Repo, changed: dict[str, str], target: Finding) -> str:
+    """'Complexity: `worker` 33 -> 12, new `_parse` 21 (limit 15).'"""
+    from app.analysis.quality import complexity_limit, function_complexity
+
+    m = re.search(r"`([^`]+)`", target.title)
+    name, path = (m.group(1) if m else ""), target.file or ""
+    before = function_complexity(path, repo.files.get(path, ""))
+    after = function_complexity(path, changed.get(path, repo.files.get(path, "")))
+    parts = [f"`{name}` {before.get(name, '?')} -> {after.get(name, 'removed')}"]
+    for fn, c in sorted(after.items()):
+        if fn != name and before.get(fn) != c and c > complexity_limit(path):
+            parts.append(f"{'new ' if fn not in before else ''}`{fn}` {c}")
+    return f"Complexity: {', '.join(parts)} (limit {complexity_limit(path)})."
 
 
 def _verify_complexity(repo: Repo, changed: dict[str, str], target: Finding) -> tuple[bool, str]:
@@ -271,9 +367,12 @@ def run_fixes(
                 "say in one sentence why it cannot be fixed in code.",
                 True,
             )
-        problems = check_patch(repo, changed)
+        problems = check_patch(repo, changed) + env_template_problems(repo, changed)
         if problems:
-            history[iid].append("Code check failed: " + " ".join(problems)[:300])
+            measured = ""
+            if findings[iid].rule_id == "complex-function":
+                measured = " " + _complexity_summary(repo, changed, findings[iid])
+            history[iid].append("Code check failed: " + " ".join(problems)[:300] + measured)
             result.rejected[iid] = " ".join(problems)[:400]
             left = MAX_ATTEMPTS - attempts[iid]
             return (
@@ -284,6 +383,7 @@ def run_fixes(
             )
         result.rejected.pop(iid, None)
         verified, note = verify(repo, changed, findings[iid])
+        follow_up = _follow_up(findings[iid]) if verified is not False else None
         history[iid].append(note)
         result.fixes[iid] = {
             "summary": str(args.get("summary") or "").strip()[:500],
@@ -293,6 +393,7 @@ def run_fixes(
             "check": note,
             "attempts": attempts[iid],
             "history": list(history[iid]),
+            "follow_up": follow_up,
         }
         return note, verified is False
 
@@ -321,6 +422,7 @@ def run_fixes(
             or attempts.get(i, 0) >= MAX_ATTEMPTS
             for i in targets
         ),
+        unfinished=lambda: _left(targets, result, attempts, history),
         max_turns=max_turns,
         time_budget_s=time_budget_s,
         fallbacks=fallbacks,
@@ -328,4 +430,5 @@ def run_fixes(
     for iid in list(result.rejected):
         if iid in result.fixes:  # an earlier attempt passed the checks: keep that one
             del result.rejected[iid]
+    result.history = {i: h for i, h in history.items() if i in result.rejected}
     return result

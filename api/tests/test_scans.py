@@ -159,6 +159,7 @@ def test_gate_policy_and_members_cannot_manage_tokens(signed_up):
 
     policy = {
         "block_on_critical": False,
+        "block_on_secret": False,
         "min_security": 0,
         "block_on_new_high": False,
         "block_on_regression": False,

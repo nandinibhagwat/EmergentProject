@@ -110,6 +110,7 @@ def test_compare_and_gate(leaky, clean):
     assert gate_verdict(clean, same, {})["verdict"] == "pass"
     lenient = {
         "block_on_critical": False,
+        "block_on_secret": False,
         "min_security": 0,
         "block_on_new_high": False,
         "block_on_regression": False,

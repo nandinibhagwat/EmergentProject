@@ -14,6 +14,7 @@ from app.analysis.model import SEVERITY_ORDER
 from app.analysis.models import engines
 from app.analysis.pipeline import dedupe, run_static
 from app.analysis.repo import Repo
+from app.analysis.text import plural
 
 REPORT_VERSION = 2
 QUALITY_PENALTY = {"critical": 30, "high": 20, "medium": 8, "low": 3, "info": 0}
@@ -153,6 +154,10 @@ def build_report(
         d = f.to_dict()
         d["fingerprint"] = fingerprint(d)
         group, owasp, why, attack = explain.family(f.rule_id, f.category)
+        if f.severity == "info":
+            # Noted, not a risk where it is: the family's warning text would overstate it.
+            why = "Listed for completeness. Where it is now, it does not put users or data at risk."
+            attack = ""
         d.update(
             group=group,
             owasp=owasp or None,
@@ -188,6 +193,9 @@ def build_report(
     scores["security_after_top3"] = grading.security_score(
         [f for i, f in enumerate(static.findings) if i not in top]
     )
+    scores["security_items_in_top3"] = sum(
+        1 for i in top if static.findings[i].category == "security"
+    )
 
     fixes_out = []
     if agent is not None:
@@ -212,7 +220,11 @@ def build_report(
         agent_out["fixes_written"] = len(fixes_out)
         agent_out["fixes_verified"] = sum(1 for x in fixes_out if x["verified"] is True)
         agent_out["fixes_rejected"] = [
-            {"title": static.findings[i].title, "why": why}
+            {
+                "title": static.findings[i].title,
+                "why": why,
+                "history": getattr(fix_result, "history", {}).get(i, []),
+            }
             for i, why in getattr(fix_result, "rejected", {}).items()
         ]
     if agent is not None:
@@ -341,14 +353,25 @@ def gate_verdict(report: dict, diff: dict, policy: dict) -> dict:
     reasons = []
     counts = report["scores"]["counts"]
     if policy.get("block_on_critical", True) and counts.get("critical", 0):
-        reasons.append(f"{counts['critical']} critical issue(s)")
+        reasons.append(plural(counts["critical"], "critical issue"))
+    if policy.get("block_on_secret", True):
+        secrets = [
+            f
+            for f in report["findings"]
+            if f.get("group") == "Secrets" and f["severity"] in ("critical", "high")
+        ]
+        if secrets:
+            reasons.append(
+                f"{plural(len(secrets), 'hard-coded secret')} at high severity or above"
+                f" ({secrets[0]['title']})"
+            )
     min_sec = policy.get("min_security", 60)
     if report["scores"]["security"] < min_sec:
         reasons.append(f"security score {report['scores']['security']} is below {min_sec}")
     if policy.get("block_on_new_high", True) and not diff.get("baseline"):
         new_high = diff["new_counts"].get("high", 0) + diff["new_counts"].get("critical", 0)
         if new_high:
-            reasons.append(f"{new_high} new high/critical issue(s) since the last scan")
+            reasons.append(f"{plural(new_high, 'new high or critical issue')} since the last scan")
     if policy.get("block_on_regression", True) and diff.get("feature_regressions"):
         names = ", ".join(r["name"] for r in diff["feature_regressions"][:3])
         reasons.append(f"features that worked before now fail or are at risk: {names}")

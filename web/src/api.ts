@@ -25,6 +25,7 @@ export type LatestScan = {
 };
 export type GatePolicy = {
   block_on_critical: boolean;
+  block_on_secret: boolean;
   min_security: number;
   block_on_new_high: boolean;
   block_on_regression: boolean;
@@ -88,6 +89,7 @@ export type AgentFix = {
   check: string;
   attempts: number;
   history?: string[];
+  follow_up?: string | null;
 };
 export type AgentRun = {
   enabled: boolean;
@@ -103,7 +105,7 @@ export type AgentRun = {
   links_judged?: number;
   fixes_written?: number;
   fixes_verified?: number;
-  fixes_rejected?: { title: string; why: string }[];
+  fixes_rejected?: { title: string; why: string; history?: string[] }[];
   seconds?: number;
   turns?: number;
   input_tokens?: number;
