@@ -106,6 +106,91 @@ def test_triage_runs_on_gemini_and_replays_signed_calls():
     assert a["input_tokens"] >= 900 and a["output_tokens"] >= 150
 
 
+def test_daily_quota_moves_to_the_next_model_and_errors_reach_the_report():
+    daily = httpx.Response(
+        429,
+        json={
+            "error": {
+                "status": "RESOURCE_EXHAUSTED",
+                "message": f"Quota exceeded for metric free_tier_requests, limit: 20 {TEST_KEY}",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                        "violations": [
+                            {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}
+                        ],
+                    }
+                ],
+            }
+        },
+    )
+    first = gemini_reply(
+        [{"functionCall": {"name": "list_files", "args": {"prefix": ""}}, "thoughtSignature": "s1"}]
+    )
+
+    def on_lite(body):
+        if "gemini-3.8-flash" in fake.urls[-1]:
+            return daily
+        call = body["contents"][-2]["parts"][0]
+        assert call["thoughtSignature"] == "skip_thought_signature_validator"
+        return gemini_reply([{"text": "Done."}])
+
+    fake = FakeGemini([first, on_lite, on_lite])
+    client = client_for(fake, fallbacks=("gemini-3.5-flash-lite",))
+    msgs = [{"role": "user", "content": "hi"}]
+    out = client.beta.messages.create(model="gemini-3.8-flash", messages=msgs)
+    msgs += [
+        {"role": "assistant", "content": out.content},
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": out.content[0].id, "content": "a.py"}
+            ],
+        },
+    ]
+    done = client.beta.messages.create(model="gemini-3.8-flash", messages=msgs)
+    assert done.content[0].text == "Done." and client.used_model == "gemini-3.5-flash-lite"
+    assert fake.urls[-1].endswith("/models/gemini-3.5-flash-lite:generateContent")
+
+    # Every model refused: the scan finishes and the report says why, without the key.
+    fake = FakeGemini([daily] * 5)
+    agent = ShipgateAgent(
+        client=client_for(fake, fallbacks=("gemini-3.5-flash-lite",)),
+        model="gemini-3.8-flash",
+        fallbacks=False,
+    )
+    report = build_report(Repo.from_dict(FILES), agent=agent)
+    error = report["agent"]["error"]
+    assert "429 RESOURCE_EXHAUSTED" in error and "gemini-3.5-flash-lite" in error
+    assert TEST_KEY not in json.dumps(report)
+
+
+def test_missing_model_falls_back():
+    gone = httpx.Response(404, json={"error": {"status": "NOT_FOUND", "message": "not found"}})
+    fake = FakeGemini([gone, gemini_reply([{"text": "Hi"}])])
+    client = client_for(fake, fallbacks=("gemini-3.1-flash-lite",))
+    out = client.beta.messages.create(model="gemini-9", messages=[{"role": "user", "content": "x"}])
+    assert out.content[0].text == "Hi" and client.used_model == "gemini-3.1-flash-lite"
+
+
+def test_schema_types_use_gemini_spelling():
+    from app.agent.gemini import _schema
+
+    out = _schema(
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"type": {"type": "string", "enum": ["a"]}, "n": {"type": "integer"}},
+            "required": ["type"],
+        }
+    )
+    assert out == {
+        "type": "OBJECT",
+        "properties": {"type": {"type": "STRING", "enum": ["a"]}, "n": {"type": "INTEGER"}},
+        "required": ["type"],
+    }
+
+
 def test_rate_limits_are_retried_then_reported():
     limited = httpx.Response(
         429,
@@ -126,7 +211,7 @@ def test_rate_limits_are_retried_then_reported():
     assert waits == [3.5]
 
     always = FakeGemini([limited] * 10)
-    client = client_for(always, max_retries=2)
+    client = client_for(always, max_retries=2, fallbacks=())
     try:
         client.beta.messages.create(model="m", messages=[{"role": "user", "content": "hi"}])
         raise AssertionError("expected GeminiError")

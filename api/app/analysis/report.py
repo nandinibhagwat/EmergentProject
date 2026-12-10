@@ -266,7 +266,7 @@ def _run_triage(agent, repo: Repo, static, graph) -> dict:
     static.findings = dedupe(code_findings + deploy.checks_to_findings(static.checks))
     verdicts = [v["verdict"] for v in result.verdicts.values()]
     out = {
-        "model": result.model,
+        "model": getattr(agent.client, "used_model", None) or result.model,
         "checked": result.checked,
         "checked_any": bool(result.verdicts or result.new_issues),
         "confirmed": verdicts.count("confirm"),

@@ -239,7 +239,8 @@ def run_loop(
                 )
             except Exception as exc:  # network, auth, rate limit: report and move on
                 log.warning("agent call failed: %s", type(exc).__name__)
-                stats.error = f"AI agent unavailable ({type(exc).__name__})"
+                detail = getattr(exc, "public_message", None) or type(exc).__name__
+                stats.error = f"AI agent unavailable ({detail})"
                 stats.stopped = "error"
                 break
             usage = getattr(response, "usage", None)

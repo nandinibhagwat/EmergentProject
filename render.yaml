@@ -22,7 +22,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false # turns on the AI agent with Google Gemini; paste it in the Render dashboard
       - key: GEMINI_MODEL
-        value: gemini-3.8-flash
+        value: gemini-3.5-flash-lite # the free tier allows it ~500 calls a day (3.8 Flash: ~20)
       - key: ANTHROPIC_API_KEY
         sync: false # optional: runs the agent on Claude instead (preferred when both are set)
       - key: AGENT_MODEL

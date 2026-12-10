@@ -20,7 +20,14 @@ import httpx
 log = logging.getLogger(__name__)
 
 API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-DEFAULT_MODEL = "gemini-3.8-flash"
+# Flash-Lite has the largest free daily quota (Flash's free tier allows about 20 calls a
+# day, less than one scan), so it is the default and the first model to fall back to.
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+FALLBACK_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash")
+# Google's documented placeholder for function calls replayed to a model that did not
+# sign them (history moved from another model).
+FOREIGN_SIGNATURE = "skip_thought_signature_validator"
+_SECRETISH = re.compile(r"\b(?:AQ\.[\w.-]{10,}|AIza[\w-]{20,})")
 
 # JSON Schema keywords Gemini's function declarations do not take.
 _DROP_KEYS = {"additionalProperties", "strict", "$schema", "examples"}
@@ -29,13 +36,47 @@ _REFUSED = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "
 
 
 class GeminiError(RuntimeError):
-    """A Gemini call that failed after retries. The message never contains the key."""
+    """A Gemini call that failed after retries. The message never contains the key, so
+    it is safe to show in the report (`public_message`)."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.public_message = message
+
+
+def _clean(text: str, key: str = "") -> str:
+    text = " ".join(str(text or "").split())
+    if key:
+        text = text.replace(key, "[key]")
+    text = _SECRETISH.sub("[key]", text)
+    return text[:300]
+
+
+def _error_info(response: httpx.Response) -> tuple[str, str, bool]:
+    """(Google status, message, daily quota used up) from an error response."""
+    try:
+        error = response.json().get("error", {}) or {}
+    except ValueError:
+        return "", response.text[:300], False
+    per_day = False
+    for detail in error.get("details", []) or []:
+        for v in detail.get("violations", []) or []:
+            if "perday" in str(v.get("quotaId", "")).lower():
+                per_day = True
+    message = str(error.get("message", ""))
+    if "per day" in message.lower() or "perday" in message.lower():
+        per_day = True
+    return str(error.get("status", "")), message, per_day
 
 
 def _schema(node):
-    """Copy a JSON schema without the keywords Gemini rejects."""
+    """Copy a JSON schema without the keywords Gemini rejects, with its type names in the
+    API's own spelling (OBJECT, STRING, ...)."""
     if isinstance(node, dict):
-        return {k: _schema(v) for k, v in node.items() if k not in _DROP_KEYS}
+        out = {k: _schema(v) for k, v in node.items() if k not in _DROP_KEYS}
+        if isinstance(out.get("type"), str):
+            out["type"] = out["type"].upper()
+        return out
     if isinstance(node, list):
         return [_schema(v) for v in node]
     return node
@@ -84,28 +125,48 @@ class _Messages:
 
 
 class GeminiClient:
-    """A small Gemini REST client shaped like the Anthropic SDK's `client.beta.messages`."""
+    """A small Gemini REST client shaped like the Anthropic SDK's `client.beta.messages`.
+
+    When a model is missing or its daily quota is used up, it moves to the next model in
+    FALLBACK_MODELS and stays there; `used_model` says which model answered last."""
 
     def __init__(
         self,
         api_key: str,
         *,
         timeout: float = 120,
-        max_retries: int = 3,
+        max_retries: int = 4,
+        fallbacks: tuple[str, ...] = FALLBACK_MODELS,
         http: httpx.Client | None = None,
         sleep=time.sleep,
     ):
         self._key = api_key
         self._http = http or httpx.Client(timeout=timeout)
         self._max_retries = max_retries
+        self._fallbacks = tuple(fallbacks)
         self._sleep = sleep
         self._calls = 0
+        self._unusable: dict[str, str] = {}  # model -> why it was skipped
+        self.used_model: str | None = None
         self.beta = SimpleNamespace(messages=_Messages(self))
         self.messages = self.beta.messages
 
     # --- request ------------------------------------------------------------------
 
-    def _contents(self, messages: list) -> list[dict]:
+    @staticmethod
+    def _replay(raw: dict, made_by: str | None, target: str) -> dict | None:
+        """A model part as it is sent back. Parts made by another model lose their
+        signature (function calls get Google's placeholder) and thought parts."""
+        if made_by in (None, target):
+            return raw
+        if raw.get("thought"):
+            return None
+        part = {k: v for k, v in raw.items() if k != "thoughtSignature"}
+        if "functionCall" in part:
+            part["thoughtSignature"] = FOREIGN_SIGNATURE
+        return part if any(k in part for k in ("text", "functionCall")) else None
+
+    def _contents(self, messages: list, target: str) -> list[dict]:
         names: dict[str, tuple[str, bool]] = {}  # tool_use_id -> (function name, Gemini gave an id)
         contents = []
         for message in messages:
@@ -124,7 +185,9 @@ class GeminiClient:
                             bool(_block_value(block, "gemini_id")),
                         )
                     if raw is not None:
-                        parts.append(raw)
+                        part = self._replay(raw, _block_value(block, "gemini_model"), target)
+                        if part is not None:
+                            parts.append(part)
                     elif kind == "text" and _block_value(block, "text"):
                         parts.append({"text": _block_value(block, "text")})
                     elif kind == "tool_use":
@@ -133,7 +196,8 @@ class GeminiClient:
                                 "functionCall": {
                                     "name": _block_value(block, "name"),
                                     "args": _block_value(block, "input") or {},
-                                }
+                                },
+                                "thoughtSignature": FOREIGN_SIGNATURE,
                             }
                         )
             else:
@@ -151,14 +215,13 @@ class GeminiClient:
                     elif kind == "text":
                         parts.append({"text": _block_value(block, "text") or ""})
             if parts:
-                contents.append(
-                    {"role": "model" if role == "assistant" else "user", "parts": parts}
-                )
+                gemini_role = "model" if role == "assistant" else "user"
+                contents.append({"role": gemini_role, "parts": parts})
         return contents
 
-    def _body(self, *, system, tools, messages, max_tokens) -> dict:
-        body: dict = {"contents": self._contents(messages)}
-        system_text = _text_of(system) if not isinstance(system, str) else system
+    def _body(self, *, target, system, tools, messages, max_tokens) -> dict:
+        body: dict = {"contents": self._contents(messages, target)}
+        system_text = system if isinstance(system, str) else _text_of(system)
         if system_text:
             body["systemInstruction"] = {"parts": [{"text": system_text}]}
         if tools:
@@ -179,7 +242,8 @@ class GeminiClient:
             body["generationConfig"] = {"maxOutputTokens": int(max_tokens)}
         return body
 
-    def _post(self, model: str, body: dict) -> dict:
+    def _post(self, model: str, body: dict) -> tuple[dict | None, str | None, bool]:
+        """(reply, error, try another model). Retries rate limits and server errors."""
         url = f"{API_BASE}/models/{model}:generateContent"
         headers = {"x-goog-api-key": self._key, "content-type": "application/json"}
         attempt = 0
@@ -188,28 +252,27 @@ class GeminiClient:
                 response = self._http.post(url, headers=headers, content=json.dumps(body))
             except httpx.HTTPError as exc:
                 if attempt >= self._max_retries:
-                    raise GeminiError(f"Gemini unreachable ({type(exc).__name__})") from None
+                    return None, f"could not reach Gemini ({type(exc).__name__})", False
                 self._sleep(min(2.0 * 2**attempt, 30.0))
                 attempt += 1
                 continue
             if response.status_code == 200:
-                return response.json()
+                return response.json(), None, False
+            status, message, per_day = _error_info(response)
+            error = _clean(f"{model}: {response.status_code} {status} {message}", self._key)
+            log.warning("Gemini error %s", error)
+            if response.status_code == 404 or (response.status_code == 429 and per_day):
+                return None, error, True  # this model is missing or done for today
             retryable = response.status_code == 429 or response.status_code >= 500
             if retryable and attempt < self._max_retries:
-                wait = _retry_seconds(response, attempt)
-                log.info("Gemini answered %s; retrying in %.0fs", response.status_code, wait)
-                self._sleep(wait)
+                self._sleep(_retry_seconds(response, attempt))
                 attempt += 1
                 continue
-            try:
-                status = response.json().get("error", {}).get("status", "")
-            except ValueError:
-                status = ""
-            raise GeminiError(f"Gemini returned {response.status_code} {status}".strip())
+            return None, error, response.status_code == 429
 
     # --- response -----------------------------------------------------------------
 
-    def _reply(self, data: dict):
+    def _reply(self, data: dict, model: str):
         meta = data.get("usageMetadata") or {}
         usage = SimpleNamespace(
             input_tokens=int(meta.get("promptTokenCount") or 0),
@@ -236,13 +299,20 @@ class GeminiClient:
                         name=call.get("name", ""),
                         input=call.get("args") if isinstance(call.get("args"), dict) else {},
                         raw_part=part,
+                        gemini_model=model,
                     )
                 )
             elif "text" in part and not part.get("thought"):
-                blocks.append(SimpleNamespace(type="text", text=part["text"], raw_part=part))
+                blocks.append(
+                    SimpleNamespace(
+                        type="text", text=part["text"], raw_part=part, gemini_model=model
+                    )
+                )
             else:
                 # Thought summaries and signatures: no visible content, but sent back.
-                blocks.append(SimpleNamespace(type="gemini_part", raw_part=part))
+                blocks.append(
+                    SimpleNamespace(type="gemini_part", raw_part=part, gemini_model=model)
+                )
         finish = candidate.get("finishReason", "STOP")
         if finish in _REFUSED and not any(b.type == "tool_use" for b in blocks):
             stop = "refusal"
@@ -257,5 +327,20 @@ class GeminiClient:
     def create(self, *, model, messages, system="", tools=None, max_tokens=None, **_ignored):
         """Messages-API-shaped call. Anthropic-only options (thinking, effort, caching,
         betas, fallbacks) are ignored: Gemini picks its own thinking depth."""
-        body = self._body(system=system, tools=tools, messages=messages, max_tokens=max_tokens)
-        return self._reply(self._post(model, body))
+        order = [self.used_model or model, model, *self._fallbacks]
+        tried = []
+        for name in dict.fromkeys(m for m in order if m):
+            if name in self._unusable:
+                continue
+            body = self._body(
+                target=name, system=system, tools=tools, messages=messages, max_tokens=max_tokens
+            )
+            data, error, move_on = self._post(name, body)
+            if data is not None:
+                self.used_model = name
+                return self._reply(data, name)
+            tried.append(error)
+            if not move_on:
+                break
+            self._unusable[name] = error
+        raise GeminiError("; ".join(tried) or "no Gemini model left to try")

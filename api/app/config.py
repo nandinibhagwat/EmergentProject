@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     agent_provider: Literal["auto", "anthropic", "gemini"] = "auto"
     agent_enabled: bool = True
     agent_model: str = "claude-opus-5-5"  # used with Anthropic
-    gemini_model: str = "gemini-3.8-flash"  # used with Gemini
+    gemini_model: str = "gemini-3.5-flash-lite"  # used with Gemini; others are tried after it
     agent_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
     agent_max_findings: int = 30
     agent_max_turns: int = 40
