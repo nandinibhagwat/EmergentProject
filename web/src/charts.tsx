@@ -8,16 +8,16 @@ export const SEV_COLOR: Record<Severity, string> = {
   high: "#f18a59",
   medium: "#fbb315",
   low: "#8fa3c0",
-  info: "#c7c7cc",
+  info: "#5b5b63",
 };
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
 
 export function scoreColor(v: number) {
-  if (v >= 90) return "#248a3d";
-  if (v >= 80) return "#5c9a1b";
-  if (v >= 70) return "#c98a00";
-  if (v >= 60) return "#e05a00";
-  return "#d70015";
+  if (v >= 90) return "#2fb170";
+  if (v >= 80) return "#7cb82f";
+  if (v >= 70) return "#d59a10";
+  if (v >= 60) return "#ea6c1f";
+  return "#e5484d";
 }
 
 /** One whole split by severity: a tall segmented bar with a legend that carries the counts. */
@@ -91,7 +91,7 @@ export function RankedBars({ rows, unit = "" }: { rows: { label: string; value: 
   );
 }
 
-const HEAT = ["#f5f5f7", "#ffe9e5", "#ffc2b8", "#f28b7d", "#d93a2b", "#9e1a10"];
+const HEAT = ["#1e1e22", "#3b2022", "#5e2729", "#8c2f2e", "#c23b37", "#ef5350"];
 function heatStep(v: number, max: number) {
   if (v <= 0) return 0;
   return Math.min(HEAT.length - 1, 1 + Math.floor(((HEAT.length - 2) * (v - 1)) / Math.max(1, max - 1) + 0.0001));
@@ -133,7 +133,7 @@ export function Heatmap({ rows, cols, value }: { rows: { key: string; label: str
 
 export type TrendPoint = { label: string; date: string; values: Record<string, number | null> };
 
-const SERIES_COLOR = ["#257de0", "#f47230", "#00b894", "#6a4ce2"];
+const SERIES_COLOR = ["#3ee0b4", "#f59e5b", "#7dd3fc", "#a78bfa"];
 
 /** Score history: one line per series on a shared 0–100 axis, with a hover crosshair. */
 export function TrendChart({ points, series }: { points: TrendPoint[]; series: string[] }) {
@@ -174,7 +174,7 @@ export function TrendChart({ points, series }: { points: TrendPoint[]; series: s
       >
         {ticks.map((t) => (
           <g key={t}>
-            <line x1={L} x2={W - R} y1={yAt(t)} y2={yAt(t)} stroke={t === 0 ? "#c2c2c2" : "#e7e7e7"} />
+            <line x1={L} x2={W - R} y1={yAt(t)} y2={yAt(t)} stroke={t === 0 ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.08)"} />
             <text x={L - 6} y={yAt(t) + 4} textAnchor="end" className="axis">{t}</text>
           </g>
         ))}
@@ -183,7 +183,7 @@ export function TrendChart({ points, series }: { points: TrendPoint[]; series: s
             <text key={i} x={xAt(i)} y={H - 6} textAnchor="middle" className="axis">{p.label}</text>
           ) : null,
         )}
-        {hover !== null && <line x1={xAt(hover)} x2={xAt(hover)} y1={T} y2={H - B} stroke="#c2c2c2" />}
+        {hover !== null && <line x1={xAt(hover)} x2={xAt(hover)} y1={T} y2={H - B} stroke="rgba(255,255,255,0.28)" />}
         {series.map((s, k) => {
           const pts = points.map((p, i) => (p.values[s] == null ? null : [xAt(i), yAt(p.values[s] as number)] as const));
           const d = pts.reduce((acc, pt, i) => (pt ? `${acc}${acc && pts[i - 1] ? "L" : "M"}${pt[0].toFixed(1)},${pt[1].toFixed(1)}` : acc), "");
@@ -191,7 +191,7 @@ export function TrendChart({ points, series }: { points: TrendPoint[]; series: s
             <g key={s}>
               <path d={d} fill="none" stroke={SERIES_COLOR[k]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
               {pts.map((pt, i) => pt && (i === hover || n === 1 || i === last) ? (
-                <circle key={i} cx={pt[0]} cy={pt[1]} r={4} fill={SERIES_COLOR[k]} stroke="#fff" strokeWidth={2} />
+                <circle key={i} cx={pt[0]} cy={pt[1]} r={4} fill={SERIES_COLOR[k]} stroke="#17171a" strokeWidth={2} />
               ) : null)}
             </g>
           );

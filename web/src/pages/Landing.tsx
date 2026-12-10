@@ -76,7 +76,7 @@ function Gauge({ value, label }: { value: number; label: string }) {
   return (
     <figure style={{ margin: 0, textAlign: "center" }}>
       <svg viewBox="0 0 130 78" className="gauge" role="img" aria-label={`${label} ${value} out of 100`}>
-        <path d={`M 13 70 A ${r} ${r} 0 0 1 117 70`} stroke="#e8e8ed" />
+        <path d={`M 13 70 A ${r} ${r} 0 0 1 117 70`} stroke="#2a2a30" />
         <path d={`M 13 70 A ${r} ${r} 0 0 1 117 70`} stroke={scoreColor(value)} strokeDasharray={`${(len * value) / 100} ${len}`} />
         <text x="65" y="66" textAnchor="middle" style={{ fontSize: 26, fontWeight: 600, fill: "currentColor" }}>{value}</text>
       </svg>
@@ -92,10 +92,10 @@ function MiniGraph() {
   return (
     <svg viewBox="0 0 210 110" className="mini-graph" aria-hidden>
       {e.map(([a, b]) => (
-        <line key={`${a}${b}`} x1={n[a][0]} y1={n[a][1]} x2={n[b][0]} y2={n[b][1]} stroke={hot.has(a) && hot.has(b) ? "#d70015" : "#d2d2d7"} strokeWidth={2} strokeDasharray={hot.has(a) && hot.has(b) ? "5 4" : undefined} />
+        <line key={`${a}${b}`} x1={n[a][0]} y1={n[a][1]} x2={n[b][0]} y2={n[b][1]} stroke={hot.has(a) && hot.has(b) ? "#e5484d" : "#3a3a42"} strokeWidth={2} strokeDasharray={hot.has(a) && hot.has(b) ? "5 4" : undefined} />
       ))}
       {n.map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r={i === 3 ? 10 : 8} fill={i === 3 ? "#1d1d1f" : hot.has(i) ? "#ffe9e5" : "#fff"} stroke={i === 3 ? "#1d1d1f" : hot.has(i) ? "#d70015" : "#c7c7cc"} strokeWidth={2} />
+        <circle key={i} cx={x} cy={y} r={i === 3 ? 10 : 8} fill={i === 3 ? "#3ee0b4" : hot.has(i) ? "#3b2022" : "#1e1e22"} stroke={i === 3 ? "#3ee0b4" : hot.has(i) ? "#e5484d" : "#4a4a52"} strokeWidth={2} />
       ))}
     </svg>
   );
@@ -220,7 +220,7 @@ function WalkPane({ i }: { i: number }) {
     );
   return (
     <div className="pane-card">
-      {([["Fix now", 3, "#d70015"], ["Fix soon", 6, "#e08a00"], ["Safe to skip", 13, "#86868b"]] as const).map(([l, n, c]) => (
+      {([["Fix now", 3, "#e5484d"], ["Fix soon", 6, "#e5a00d"], ["Safe to skip", 13, "#66666e"]] as const).map(([l, n, c]) => (
         <div key={l} className="pane-row">
           <span style={{ width: 10, height: 10, borderRadius: "50%", background: c }} />
           <span className="grow">{l}</span>
@@ -401,8 +401,8 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
           <h3>A to-do list, not a wall of warnings.</h3>
           <p>Weighed by severity, how much the feature matters, and effort.</p>
           <div className="vis mini-bars">
-            <div>Fix now <span style={{ width: "30%", background: "#ff453a" }} /></div>
-            <div>Fix soon <span style={{ width: "55%", background: "#ff9f0a" }} /></div>
+            <div>Fix now <span style={{ width: "30%", background: "#f87171" }} /></div>
+            <div>Fix soon <span style={{ width: "55%", background: "#fbbf24" }} /></div>
             <div>Safe to skip <span style={{ width: "90%", background: "#636366" }} /></div>
           </div>
         </article>
@@ -479,8 +479,8 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
             <div className="eb">Fix plan</div>
             <h3>Three buckets. One order.</h3>
             <div className="vis mini-bars">
-              <div>Fix now <span style={{ width: "22%", background: "#ff453a" }} /></div>
-              <div>Fix soon <span style={{ width: "40%", background: "#ff9f0a" }} /></div>
+              <div>Fix now <span style={{ width: "22%", background: "#f87171" }} /></div>
+              <div>Fix soon <span style={{ width: "40%", background: "#fbbf24" }} /></div>
               <div>Safe to skip <span style={{ width: "88%", background: "#636366" }} /></div>
             </div>
             <p style={{ marginTop: "1rem" }}>Each fix shows its effort: under an hour, a few hours, or a day.</p>
@@ -490,7 +490,7 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
             <h3>Ready for production?</h3>
             <ul className="plain small vis">
               {([["Health endpoint", false], ["Lockfile present", false], ["Env vars documented", false], ["Build script", true], ["Error handler", false]] as const).map(([t, ok]) => (
-                <li key={t} style={{ padding: "0.25rem 0", display: "flex", gap: 8 }}><b style={{ color: ok ? "#248a3d" : "#d70015" }}>{ok ? "✓" : "✗"}</b>{t}</li>
+                <li key={t} style={{ padding: "0.25rem 0", display: "flex", gap: 8 }}><b style={{ color: ok ? "#2fb170" : "#e5484d" }}>{ok ? "✓" : "✗"}</b>{t}</li>
               ))}
             </ul>
           </div>
