@@ -79,7 +79,14 @@ def build_report(
             imp.signals = {**imp.signals, "model_score": imp.score}
             imp.score = float(judged["score"])
             cited = ", ".join(f"{e['file']}:{e['line']}" for e in judged["evidence"])
-            imp.reasons = [judged["reason"] + (f" ({cited})" if cited else "")] + imp.reasons
+            why = judged["reason"] + (f" ({cited})" if cited else "")
+            if judged.get("why_not_model"):
+                why += f" Trained model said {round(imp.signals['model_score'])}: "
+                why += judged["why_not_model"]
+            imp.reasons = [why] + imp.reasons
+            imp.agent = {
+                k: judged.get(k) for k in ("handles", "reach", "why_not_model", "evidence")
+            }
         _add_stats(agent_out, feature_result.stats)
         agent_out["features_judged"] = len(feature_result.importance)
         agent_out["links_judged"] = len(feature_result.links)
@@ -112,6 +119,8 @@ def build_report(
                 "importance": importance[key].score,
                 "importance_signals": importance[key].signals,
                 "importance_reasons": importance[key].reasons,
+                "importance_model": importance[key].signals.get("model_score"),
+                "importance_agent": getattr(importance[key], "agent", None),
                 "importance_by": "agent"
                 if feature_result and key in feature_result.importance
                 else "model",
@@ -200,6 +209,10 @@ def build_report(
         fixes_out.sort(key=lambda x: order_of.get(x["finding"], 999))
         agent_out["fixes_written"] = len(fixes_out)
         agent_out["fixes_verified"] = sum(1 for x in fixes_out if x["verified"] is True)
+        agent_out["fixes_rejected"] = [
+            {"title": static.findings[i].title, "why": why}
+            for i, why in getattr(fix_result, "rejected", {}).items()
+        ]
     if agent is not None:
         agent_out["ran"] = bool(
             agent_out.get("checked_any")

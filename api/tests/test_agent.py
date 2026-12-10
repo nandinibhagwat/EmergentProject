@@ -85,6 +85,7 @@ def test_triage_dismisses_confirms_and_finds_new_issues():
             [
                 tool_use("read_file", {"path": ".github/workflows/ci.yml"}, 1),
                 tool_use("search_code", {"text": "req.query.id"}, 2),
+                tool_use("read_file", {"path": "server.js"}, 6),
             ]
         )
 
@@ -178,24 +179,41 @@ def test_dismissal_without_evidence_is_refused():
 
 
 def test_feature_agent_overrides_model_judgement_with_evidence():
+    model_score = {}
+
+    def read_turn(req):
+        payload = first_payload(req)
+        model_score.update({f["feature"]: f["model_importance"] for f in payload})
+        assert {"item", "order"} <= model_score.keys(), model_score
+        return response([tool_use("read_file", {"path": "server.js"}, 0)])
+
+    def order(score, why=None, i=1):
+        args = {
+            "feature": "order",
+            "handles": ["money", "personal_data"],
+            "reach": "everyone",
+            "importance": score,
+            "reason": "Takes customer orders: the business earns nothing without it.",
+            "evidence": [{"file": "server.js", "line": 7}],
+        }
+        if why:
+            args["why_not_model"] = why
+        return tool_use("record_feature", args, i)
+
     def features_turn(req):
-        keys = {f["feature"] for f in first_payload(req)}
-        assert {"item", "order"} <= keys, keys
         return response(
             [
+                order(min(100, model_score["order"] + 40)),
                 tool_use(
                     "record_feature",
                     {
-                        "feature": "order",
-                        "importance": 92,
-                        "reason": "Takes customer orders: the business earns nothing without it.",
-                        "evidence": [{"file": "server.js", "line": 7}],
+                        "feature": "item",
+                        "handles": ["main_job"],
+                        "reach": "everyone",
+                        "importance": 40,
+                        "reason": "Cites a line it never read.",
+                        "evidence": [{"file": "package.json", "line": 1}],
                     },
-                    1,
-                ),
-                tool_use(
-                    "record_feature",
-                    {"feature": "item", "importance": 40, "reason": "No proof.", "evidence": []},
                     2,
                 ),
                 tool_use(
@@ -212,15 +230,30 @@ def test_feature_agent_overrides_model_judgement_with_evidence():
             ]
         )
 
+    def retry_turn(req):
+        results = req["messages"][-1]["content"]
+        assert results[0]["is_error"] and "far from the model" in results[0]["content"]
+        assert results[1]["is_error"] and "own code" in results[1]["content"]
+        assert not results[2]["is_error"]
+        why = "The model only counted routes; the code shows this route takes payment details."
+        return response([order(min(100, model_score["order"] + 40), why, 4)])
+
     # Triage gets no verdicts (its first call answers 'done'), then the feature agent runs.
-    report = build_report(Repo.from_dict(FILES), agent=agent([DONE, features_turn]))
+    report = build_report(
+        Repo.from_dict(FILES), agent=agent([DONE, read_turn, features_turn, retry_turn])
+    )
     feats = {f["key"]: f for f in report["features"]}
-    assert feats["order"]["importance"] == 92 and feats["order"]["importance_by"] == "agent"
-    assert "model_score" in feats["order"]["importance_signals"]
-    assert feats["item"]["importance_by"] == "model"  # no evidence, so the model's guess stays
+    expected = min(100, model_score["order"] + 40)
+    assert feats["order"]["importance"] == expected and feats["order"]["importance_by"] == "agent"
+    assert round(feats["order"]["importance_model"]) == model_score["order"]
+    assert feats["order"]["importance_agent"]["handles"] == ["money", "personal_data"]
+    assert "Trained model said" in feats["order"]["importance_reasons"][0]
+    assert feats["item"]["importance_by"] == "model"  # unread evidence, so the model's guess stays
     link = next(i for i in feats["item"]["impact"] if i["feature"] == "order")
     assert link["probability"] == 0.7 and link["by"] == "agent"
     assert report["engine"]["importance"] == "agent" and report["engine"]["impact"] == "agent"
+    md = report_markdown(report, "x", {})
+    assert "Why the AI agent scored them this way" in md and "; model " in md
 
 
 def test_fix_agent_patch_is_verified_by_rescan():

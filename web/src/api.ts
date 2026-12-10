@@ -102,6 +102,7 @@ export type AgentRun = {
   links_judged?: number;
   fixes_written?: number;
   fixes_verified?: number;
+  fixes_rejected?: { title: string; why: string }[];
   seconds?: number;
   turns?: number;
   input_tokens?: number;
@@ -121,6 +122,7 @@ export type Feature = {
   importance_signals: Record<string, number>;
   importance_reasons: string[];
   importance_by?: "agent" | "model";
+  importance_model?: number | null;
   security: number;
   security_grade: string;
   quality: number;

@@ -140,10 +140,18 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
         w("")
 
     fixes = report.get("fixes") or []
-    if fixes:
+    rejected = agent.get("fixes_rejected") or []
+    if fixes or rejected:
         w("## Fixes written by the AI agent")
-        w("Each change was applied to a copy of the code and the scanner ran again.")
+        w(
+            "Each change was checked (syntax, undefined names, unused functions, leftover "
+            "notes), applied to a copy of the code, and the scanner ran again."
+        )
         w("")
+        for r in rejected:
+            w(f"- Fix for **{r['title']}** thrown away: it failed the code check ({r['why']})")
+        if rejected:
+            w("")
         for x in fixes:
             state = {True: "proven by re-scan", False: "re-scan still flags it"}.get(
                 x["verified"], "applied cleanly"
@@ -161,12 +169,22 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
         w("| Feature | Status | Importance | Security | Quality | Issues |")
         w("|---|---|---:|:---:|:---:|---:|")
         for f in report["features"]:
+            by = ""
+            if f.get("importance_by") == "agent":
+                model = f.get("importance_model")
+                by = " (AI agent" + (f"; model {round(model)}" if model is not None else "") + ")"
             w(
                 f"| {_cell(f['name'])} | {f['status'].replace('_', ' ')} | {round(f['importance'])}"
-                f"{' (AI agent)' if f.get('importance_by') == 'agent' else ''} "
-                f"| {f['security_grade']} | {f['quality_grade']} | {f['findings']} |"
+                f"{by} | {f['security_grade']} | {f['quality_grade']} | {f['findings']} |"
             )
         w("")
+        judged = [f for f in report["features"] if f.get("importance_by") == "agent"]
+        if judged:
+            w("Why the AI agent scored them this way:")
+            for f in judged:
+                reason = (f.get("importance_reasons") or [""])[0]
+                w(f"- **{_cell(f['name'])}:** {reason}")
+            w("")
 
     w("## All issues")
     for sev in SEVERITIES:

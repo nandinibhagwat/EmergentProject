@@ -23,6 +23,10 @@ from app.analysis.model import SEVERITY_ORDER, Finding, Route
 from app.analysis.repo import Repo
 
 TRIAGED_SEVERITIES = ("critical", "high", "medium")
+# A published advisory is a fact about the package; the agent can argue it matters less
+# here (only used at build time, the vulnerable function is never called), so it may
+# lower the severity, but it cannot make the advisory disappear.
+NEVER_DISMISSED = {"deps-vulnerable"}
 MAX_NEW_ISSUES = 10
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 
@@ -40,7 +44,10 @@ tests or docs).
 - Call record_verdict once: confirm (real at that severity), downgrade (real but \
 less serious; give the lower severity) or dismiss (not a real issue here). Give a \
 one or two sentence reason a non-expert understands, and the file and line numbers \
-that prove it. Downgrade and dismiss without evidence are refused. When unsure, confirm.
+that prove it, taken from lines you have read in this session. Downgrade and dismiss \
+without evidence are refused. When unsure, confirm. A known vulnerability in a \
+dependency is never dismissed: if it only affects development or build tools, \
+downgrade it to low and say so.
 
 Step 2, investigate. Using the routes list, look for serious problems the rules \
 missed: routes that change data without a login check, records fetched by id \
@@ -153,7 +160,7 @@ def run_triage(
         if out is not None:
             return out, False
         if name == "record_verdict":
-            return _record(tools, args, allowed, result)
+            return _record(tools, args, allowed, result, findings)
         if name == "report_issue" and investigate:
             return _report(tools, args, result, seen)
         return f"Unknown tool {name}.", True
@@ -189,7 +196,11 @@ def run_triage(
 
 
 def _record(
-    tools: RepoTools, args: dict, allowed: set[int], result: TriageResult
+    tools: RepoTools,
+    args: dict,
+    allowed: set[int],
+    result: TriageResult,
+    findings: list[Finding] | None = None,
 ) -> tuple[str, bool]:
     fid, verdict, severity = args.get("finding_id"), args.get("verdict"), args.get("severity")
     reason = str(args.get("reason") or "").strip()[:600]
@@ -197,13 +208,20 @@ def _record(
         return f"finding_id {fid} is not one of the candidates.", True
     if verdict not in ("confirm", "downgrade", "dismiss") or severity not in SEVERITY_ORDER:
         return "verdict or severity is not valid.", True
+    if not reason:
+        return "Not recorded: give the reason for the verdict.", True
     evidence = tools.valid_evidence(args.get("evidence"))
     if verdict in ("downgrade", "dismiss") and not evidence:
         return (
-            "Not recorded: a downgrade or dismissal must cite a file and line that exist. "
-            "Read the code and cite the lines that prove it.",
+            "Not recorded: a downgrade or dismissal must cite a file and line that you have "
+            "read in this session. Read the code and cite the lines that prove it."
+            + tools.unseen_note(args.get("evidence")),
             True,
         )
+    note = ""
+    if verdict == "dismiss" and findings is not None and findings[fid].rule_id in NEVER_DISMISSED:
+        verdict, severity = "downgrade", "low"
+        note = " A known vulnerability is not dismissed; it was recorded as a downgrade to low."
     result.verdicts[fid] = {
         "verdict": verdict,
         "severity": severity,
@@ -211,7 +229,7 @@ def _record(
         "evidence": evidence,
     }
     left = len(allowed - result.verdicts.keys())
-    return f"Recorded. {left} candidate(s) left without a verdict.", False
+    return f"Recorded.{note} {left} candidate(s) left without a verdict.", False
 
 
 def _report(
@@ -225,7 +243,11 @@ def _report(
         return "title, category or severity is not valid.", True
     evidence = tools.valid_evidence(args.get("evidence"))
     if not evidence:
-        return "Not recorded: cite the file and line that show the problem.", True
+        return (
+            "Not recorded: cite the file and line that show the problem, from lines you "
+            "have read." + tools.unseen_note(args.get("evidence")),
+            True,
+        )
     key = (title.lower(), evidence[0]["file"])
     if key in seen:
         return "Already reported.", True

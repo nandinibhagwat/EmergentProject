@@ -218,6 +218,22 @@ RULES: list[Rule] = [
         "CWE-798",
     ),
     Rule(
+        "secret-env-fallback",
+        JS + PY,
+        _r(
+            r"""(?i)((os\.environ\.get|os\.getenv|environ\.get)\(\s*['"][A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|SIGNING_?KEY|JWT)[A-Z0-9_]*['"]\s*,\s*['"][^'"]{4,}['"]"""
+            r"""|process\.env(\.[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|SIGNING_?KEY|JWT)[A-Z0-9_]*|\[['"][A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|SIGNING_?KEY|JWT)[A-Z0-9_]*['"]\])\s*(\|\||\?\?)\s*['"`][^'"`]{4,}['"`])"""
+        ),
+        "high",
+        "Secret falls back to a value written in the code",
+        "If the environment variable is missing in production, the app quietly uses the value "
+        "in the code, which anyone who reads it can use (for example, to sign their own login "
+        "tokens).",
+        "Read the secret from the environment with no default, and stop the app at startup "
+        "if it is missing.",
+        "CWE-798",
+    ),
+    Rule(
         "open-redirect",
         JS + PY,
         _r(

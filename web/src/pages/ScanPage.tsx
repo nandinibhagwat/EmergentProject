@@ -158,11 +158,18 @@ const BUCKETS = [
   ["safe_to_skip", "Safe to skip for now", "Minor issues in low-importance features. Fixing them costs more than it saves today."],
 ] as const;
 
-function AgentFixes({ fixes }: { fixes: AgentFix[] }) {
+function AgentFixes({ fixes, rejected }: { fixes: AgentFix[]; rejected: { title: string; why: string }[] }) {
   return (
     <section className="card agent-fixes">
       <h2>Fixes written by the AI agent</h2>
-      <p className="muted small">Each change was applied to a copy of your code and the scanner ran again. Nothing was changed in your repository.</p>
+      <p className="muted small">Each change was checked (syntax, undefined names, unused functions, leftover notes), applied to a copy of your code, and the scanner ran again. Nothing was changed in your repository.</p>
+      {rejected.length > 0 && (
+        <ul className="small plain">
+          {rejected.map((r) => (
+            <li key={r.title} className="muted">Fix for <b>{r.title}</b> thrown away: it failed the code check ({r.why})</li>
+          ))}
+        </ul>
+      )}
       {fixes.map((x) => (
         <details key={x.fingerprint} className="agent-fix" open={fixes.length === 1}>
           <summary>
@@ -191,7 +198,9 @@ function FixPlan({ report }: { report: Report }) {
   const featName = useMemo(() => Object.fromEntries(report.features.map((f) => [f.key, f.name])), [report]);
   return (
     <>
-      {report.fixes && report.fixes.length > 0 && <AgentFixes fixes={report.fixes} />}
+      {((report.fixes?.length ?? 0) > 0 || (report.agent?.fixes_rejected?.length ?? 0) > 0) && (
+        <AgentFixes fixes={report.fixes ?? []} rejected={report.agent?.fixes_rejected ?? []} />
+      )}
       {BUCKETS.map(([key, title, hint]) => {
         const rows = report.priorities.filter((p) => p.bucket === key);
         return (
@@ -264,7 +273,7 @@ function FeatureCard({ f, byKey, findings, active, onSelect }: { f: Feature; byK
         <div>
           <span className="muted small">Importance</span>
           <div className="meter"><div className="meter-fill imp" style={{ width: `${f.importance}%` }} /></div>
-          <span className="small">{Math.round(f.importance)} / 100{f.importance_by === "agent" && <span className="tag owasp agent-by">AI agent</span>}</span>
+          <span className="small">{Math.round(f.importance)} / 100{f.importance_by === "agent" && <span className="tag owasp agent-by">AI agent</span>}{f.importance_by === "agent" && f.importance_model != null && <span className="muted"> · model {Math.round(f.importance_model)}</span>}</span>
         </div>
         <div><span className="muted small">Security</span><Grade grade={f.security_grade} size="sm" /></div>
         <div><span className="muted small">Quality</span><Grade grade={f.quality_grade} size="sm" /></div>

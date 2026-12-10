@@ -122,6 +122,7 @@ EFFORT = {  # rough fix effort, 1 (minutes) to 5 (days)
     "webhook-unsigned": 2,
     "deps-": 2,
     "hardcoded-jwt-secret": 1,
+    "secret-env-fallback": 1,
     "route-idor": 3,
     "sql-injection": 3,
     "py-sql": 3,

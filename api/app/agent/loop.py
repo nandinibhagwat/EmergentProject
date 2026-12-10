@@ -110,6 +110,12 @@ def mask_secrets(path: str, text: str) -> str:
 class RepoTools:
     repo: Repo
     _masked: dict[str, list[str]] = field(default_factory=dict)
+    # Lines the agent has actually been shown (read_file ranges, search_code hits).
+    # Evidence must come from these, so a citation is something the agent looked at.
+    seen: dict[str, set[int]] = field(default_factory=dict)
+
+    def _saw(self, path: str, lines) -> None:
+        self.seen.setdefault(path, set()).update(lines)
 
     def lines(self, path: str) -> list[str] | None:
         if path not in self.repo.files:
@@ -125,6 +131,7 @@ class RepoTools:
         start = max(1, int(start_line or 1))
         end = min(len(lines), int(end_line or start + MAX_READ_LINES - 1))
         end = min(end, start + MAX_READ_LINES - 1)
+        self._saw(path, range(start, end + 1))
         body = "\n".join(f"{n:>5} | {lines[n - 1][:300]}" for n in range(start, end + 1))
         more = f"\n(file has {len(lines)} lines)" if end < len(lines) else ""
         return (body or "(empty file)") + more
@@ -139,6 +146,7 @@ class RepoTools:
                 continue
             for n, line in enumerate(self.lines(path) or [], 1):
                 if needle in line.lower():
+                    self._saw(path, (n,))
                     hits.append(f"{path}:{n}: {line.strip()[:200]}")
                     if len(hits) >= MAX_SEARCH_HITS:
                         return "\n".join(hits) + "\n(more matches not shown)"
@@ -162,16 +170,32 @@ class RepoTools:
         return None
 
     def valid_evidence(self, evidence) -> list[dict]:
-        """Keep only citations that point at a real file and line."""
+        """Keep only citations of a real file and line that the agent has been shown."""
         good = []
         for e in evidence or []:
             if not isinstance(e, dict):
                 continue
             path, line = e.get("file"), e.get("line")
             lines = self.lines(path) if isinstance(path, str) else None
-            if lines is not None and isinstance(line, int) and 1 <= line <= len(lines):
+            if lines is None or not isinstance(line, int) or not 1 <= line <= len(lines):
+                continue
+            if line in self.seen.get(path, ()):
                 good.append({"file": path, "line": line})
         return good[:5]
+
+    def unseen_note(self, evidence) -> str:
+        """Why some citations were dropped, for the agent to correct."""
+        bad = []
+        for e in evidence or []:
+            if isinstance(e, dict) and isinstance(e.get("file"), str):
+                if e.get("line") not in self.seen.get(e["file"], ()):
+                    bad.append(f"{e['file']}:{e.get('line')}")
+        if not bad:
+            return ""
+        return (
+            f" Cited lines you have not read were ignored ({', '.join(bad[:4])}): "
+            "read them with read_file first."
+        )
 
 
 # --- the loop ---------------------------------------------------------------------

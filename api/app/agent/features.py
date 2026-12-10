@@ -24,19 +24,32 @@ routes and files) with a first guess from small trained models: an importance sc
 and the features likely to break when each one breaks.
 
 For every feature:
-1. Read enough of its code (routes, files, tables) to know what it does for the \
-business: does it take money, sign people in, hold personal data, or is it a \
-marketing page?
-2. Call record_feature with an importance from 0 to 100 (100 = the business stops \
-without it: payments, sign-in; 50 = a core flow; 10 = a static page), a one sentence \
-reason a founder understands, and the lines that show what it does.
+1. Read its code (routes, files, tables) with read_file until you can say what it \
+does for the business: does it take money, sign people in, hold personal data, do the \
+product's main job, or is it a static or marketing page? Who reaches it: everyone, \
+signed-in users, admins, or only internal jobs?
+2. Call record_feature with what it handles, who reaches it, and an importance from \
+0 to 100 on this scale:
+   90-100: the business stops without it (payments, sign-in for a signed-in product)
+   65-89: the product's main job, or it holds users' personal data
+   35-64: a supporting flow users notice when it breaks (settings, exports, search)
+   10-34: helpful extras (dashboards, history, admin tools)
+   0-9: static or marketing pages, health checks
+   Give a precise number inside the band, judged on its own merits: do not rank the \
+features 100, 90, 80, and do not round to tens. Give a one sentence reason a founder \
+understands, the lines you read that show it (at least one in the feature's own \
+files), and if your score is more than 15 away from the model's, say why the model \
+is wrong.
 3. Call record_link for each feature that would break or misbehave if this one \
 broke, with a probability from 0 to 1 and the lines that show the dependency \
 (a call to its API, a shared table, a shared module). Use probability 0 to reject \
 a link the model guessed that the code does not support.
 
-Judge from code you have read; when the code says nothing, keep close to the model's \
-guess. When every feature is recorded, reply with one sentence and stop. {UNTRUSTED}"""
+Cite only lines you have read in this session. When every feature is recorded, reply \
+with one sentence and stop. {UNTRUSTED}"""
+
+HANDLES = ["money", "sign_in", "personal_data", "main_job", "user_content", "admin", "static"]
+REACH = ["everyone", "signed_in_users", "admins", "internal"]
 
 TOOLS = READ_TOOLS + [
     {
@@ -48,11 +61,21 @@ TOOLS = READ_TOOLS + [
             "additionalProperties": False,
             "properties": {
                 "feature": {"type": "string", "description": "The feature key."},
-                "importance": {"type": "integer", "description": "0 to 100."},
+                "handles": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": HANDLES},
+                    "description": "What the feature deals with, from the code you read.",
+                },
+                "reach": {"type": "string", "enum": REACH},
+                "importance": {"type": "integer", "description": "0 to 100, on the scale."},
                 "reason": {"type": "string"},
+                "why_not_model": {
+                    "type": "string",
+                    "description": "Why the model's score is wrong, when yours is >15 away.",
+                },
                 "evidence": EVIDENCE_SCHEMA,
             },
-            "required": ["feature", "importance", "reason", "evidence"],
+            "required": ["feature", "handles", "reach", "importance", "reason", "evidence"],
         },
     },
     {
@@ -110,10 +133,34 @@ def run_features(
             key = args.get("feature")
             if key not in allowed:
                 return f"{key} is not one of the features.", True
-            if not evidence:
-                return "Not recorded: cite the lines that show what the feature does.", True
+            own_files = set(graph.features[key].files)
+            if not any(e["file"] in own_files for e in evidence):
+                some = ", ".join(sorted(own_files)[:4])
+                return (
+                    "Not recorded: read the feature's own code and cite at least one line from "
+                    f"its files ({some})." + tools.unseen_note(args.get("evidence")),
+                    True,
+                )
+            if not reason:
+                return "Not recorded: give the reason for the score.", True
             score = max(0, min(100, int(args.get("importance", 0))))
-            result.importance[key] = {"score": score, "reason": reason, "evidence": evidence}
+            model_score = round(model_importance.get(key, 0))
+            why_not = str(args.get("why_not_model") or "").strip()[:300]
+            if abs(score - model_score) > 15 and len(why_not) < 20:
+                return (
+                    f"Not recorded: your score {score} is far from the model's {model_score}. "
+                    "Say in why_not_model what in the code the model missed.",
+                    True,
+                )
+            result.importance[key] = {
+                "score": score,
+                "reason": reason,
+                "evidence": evidence,
+                "handles": [h for h in args.get("handles") or [] if h in HANDLES],
+                "reach": args.get("reach") if args.get("reach") in REACH else None,
+                "model_score": model_score,
+                "why_not_model": why_not or None,
+            }
             return f"Recorded. {len(allowed - result.importance.keys())} feature(s) left.", False
         if name == "record_link":
             src, dst = args.get("source"), args.get("target")
@@ -123,7 +170,11 @@ def run_features(
                 return f"Not recorded: at most {MAX_LINKS} links.", True
             p = max(0.0, min(1.0, float(args.get("probability", 0))))
             if p > 0 and not evidence:
-                return "Not recorded: cite the lines that show the dependency.", True
+                return (
+                    "Not recorded: cite the lines you read that show the dependency."
+                    + tools.unseen_note(args.get("evidence")),
+                    True,
+                )
             result.links[(src, dst)] = {
                 "probability": round(p, 2),
                 "reason": reason,

@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 
 from app.agent.loop import MASK, READ_TOOLS, UNTRUSTED, LoopStats, RepoTools, mask_secrets, run_loop
+from app.agent.patchcheck import check_patch
 from app.analysis.model import Finding
 from app.analysis.repo import Repo
 
@@ -25,11 +26,24 @@ For each one:
 1. Read the code around it and anything it depends on.
 2. Call propose_fix with the smallest change that removes the problem without \
 breaking the feature: a list of edits, each an exact snippet copied from the file \
-(enough lines to be unique) and its replacement. Keep the code style. Never write a \
-secret value; load secrets from environment variables instead. A snippet may contain \
-[masked] where a secret was hidden; it stands for the hidden value.
-3. The tool applies your edits to a copy and re-runs the scanner. If it says the \
-issue is still there or something new appeared, read its note and try once more.
+(enough lines to be unique) and its replacement. A snippet may contain [masked] where \
+a secret was hidden; it stands for the hidden value.
+
+Rules for the change:
+- It must be finished, working code: valid syntax, the file's own indentation and \
+style, every name defined, every import used. No notes to yourself, no TODOs, no \
+"rest of the code" comments.
+- When you move code into a new function, call the new function from the old place \
+and remove the old copy. Do not leave unused helpers.
+- Never write a secret value, not even a default or an example. Read it from an \
+environment variable with no fallback, and stop with a clear error at startup when \
+it is missing (Python: os.environ["NAME"] or raise; Node: throw if \
+process.env.NAME is unset).
+- Only change what the issue needs; do not rename or reformat unrelated code.
+
+3. The tool checks the code (syntax, undefined names, unused functions, leftover \
+notes), applies your edits to a copy and re-runs the scanner. If it rejects the \
+change, read its note and try once more. A rejected change is never shown to the user.
 
 When every issue has a fix (or you have explained in one sentence why one cannot be \
 fixed in code), reply with one sentence and stop. {UNTRUSTED}"""
@@ -70,6 +84,8 @@ TOOLS = READ_TOOLS + [
 @dataclass
 class FixResult:
     fixes: dict[int, dict] = field(default_factory=dict)
+    # issue -> why its last proposal failed the code check (only when no fix was kept)
+    rejected: dict[int, str] = field(default_factory=dict)
     stats: LoopStats = field(default_factory=LoopStats)
 
 
@@ -181,6 +197,17 @@ def run_fixes(
         changed, error = apply_edits(repo, args.get("edits") or [])
         if error:
             return f"Not applied: {error}", True
+        problems = check_patch(repo, changed)
+        if problems:
+            result.rejected[iid] = " ".join(problems)[:400]
+            left = MAX_ATTEMPTS - attempts[iid]
+            return (
+                "Rejected, the code check failed: "
+                + " ".join(problems)
+                + (f" Fix it and propose again ({left} attempt left)." if left else ""),
+                True,
+            )
+        result.rejected.pop(iid, None)
         verified, note = verify(repo, changed, findings[iid])
         result.fixes[iid] = {
             "summary": str(args.get("summary") or "").strip()[:500],
@@ -211,12 +238,16 @@ def run_fixes(
         tools=TOOLS,
         first_message="Issues to fix, most important first:\n" + json.dumps(briefs, indent=1),
         handle_tool=handle,
-        finished=lambda: (
-            all(result.fixes.get(i, {}).get("verified") is not False for i in targets)
-            and len(result.fixes) == len(targets)
+        finished=lambda: all(
+            (i in result.fixes and result.fixes[i]["verified"] is not False)
+            or attempts.get(i, 0) >= MAX_ATTEMPTS
+            for i in targets
         ),
         max_turns=max_turns,
         time_budget_s=time_budget_s,
         fallbacks=fallbacks,
     )
+    for iid in list(result.rejected):
+        if iid in result.fixes:  # an earlier attempt passed the checks: keep that one
+            del result.rejected[iid]
     return result
