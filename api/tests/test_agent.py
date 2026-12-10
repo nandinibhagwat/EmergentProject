@@ -124,11 +124,11 @@ def test_triage_dismisses_confirms_and_finds_new_issues():
                 tool_use(
                     "report_issue",
                     {
-                        "title": "Anyone can place orders without signing in",
-                        "category": "security",
-                        "severity": "high",
-                        "detail": "POST /api/orders has no login check.",
-                        "fix": "Require a signed-in user before creating an order.",
+                        "title": "Orders accept any item without checking it exists",
+                        "category": "quality",
+                        "severity": "medium",
+                        "detail": "POST /api/orders inserts req.body.item unchecked.",
+                        "fix": "Check the item exists before creating an order.",
                         "evidence": [{"file": "server.js", "line": 7}],
                     },
                     5,

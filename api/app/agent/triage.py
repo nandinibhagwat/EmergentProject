@@ -163,7 +163,7 @@ def run_triage(
         if name == "record_verdict":
             return _record(tools, args, allowed, result, findings)
         if name == "report_issue" and investigate:
-            return _report(tools, args, result, seen)
+            return _report(tools, args, result, seen, findings, allowed)
         return f"Unknown tool {name}.", True
 
     overview = {
@@ -233,8 +233,40 @@ def _record(
     return f"Recorded.{note} {left} left without a verdict.", False
 
 
+NEAR_LINES = 3
+
+
+def _already_known(
+    file: str, line: int, category: str, findings: list[Finding], allowed: set[int], result
+) -> str | None:
+    """Why an issue at file:line is not new: a candidate, a rule finding or an earlier
+    report sits within a few lines, in the same category."""
+    for i, f in enumerate(findings):
+        if f.file == file and f.line and abs(f.line - line) <= NEAR_LINES:
+            if f.category != category and not (category == "security" and f.category == "deploy"):
+                continue
+            if i in allowed:
+                return (
+                    f"Not recorded: this is candidate {i} ({f.title}, {f.file}:{f.line}). "
+                    "Give it a verdict with record_verdict instead of reporting it again."
+                )
+            return (
+                f"Not recorded: the rules already report '{f.title}' at {f.file}:{f.line}. "
+                "Report only problems no rule found."
+            )
+    for f in result.new_issues:
+        if f.file == file and f.line and abs(f.line - line) <= NEAR_LINES:
+            return f"Not recorded: you already reported '{f.title}' at {f.file}:{f.line}."
+    return None
+
+
 def _report(
-    tools: RepoTools, args: dict, result: TriageResult, seen: set[tuple[str, str]]
+    tools: RepoTools,
+    args: dict,
+    result: TriageResult,
+    seen: set[tuple[str, str]],
+    findings: list[Finding] | None = None,
+    allowed: set[int] | None = None,
 ) -> tuple[str, bool]:
     if len(result.new_issues) >= MAX_NEW_ISSUES:
         return f"Not recorded: at most {MAX_NEW_ISSUES} new issues per scan.", True
@@ -252,6 +284,11 @@ def _report(
     key = (title.lower(), evidence[0]["file"])
     if key in seen:
         return "Already reported.", True
+    known = _already_known(
+        evidence[0]["file"], evidence[0]["line"], category, findings or [], allowed or set(), result
+    )
+    if known:
+        return known, True
     seen.add(key)
     result.new_issues.append(
         Finding(

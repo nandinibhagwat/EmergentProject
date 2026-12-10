@@ -391,3 +391,72 @@ def test_values_followed_through_a_variable():
     assert ("path-traversal", "api/files.py", 8) in found
     assert ("path-traversal", "api/files.py", 12) not in found
     assert not any(r == "hardcoded-jwt-secret" and f == "api/files.py" for r, f, _ in found)
+
+
+def test_a_candidate_cannot_be_reported_again_as_a_new_issue():
+    from app.agent.loop import RepoTools
+    from app.agent.triage import TriageResult, _report
+
+    code = "a = 1\n" * 20
+    repo = Repo.from_dict({"app/r.js": code})
+    tools = RepoTools(repo)
+    tools.read_file("app/r.js", 1, 20)  # evidence must cite lines the agent has read
+    findings = [
+        Finding(
+            "path-traversal",
+            "security",
+            "high",
+            "File path taken from the request",
+            "d",
+            "f",
+            file="app/r.js",
+            line=10,
+        ),
+        Finding(
+            "complex-function",
+            "quality",
+            "low",
+            "Complex function `x`",
+            "d",
+            "f",
+            file="app/r.js",
+            line=12,
+        ),
+    ]
+    result = TriageResult(model="m", checked=1)
+    args = {
+        "title": "File path traversal in /api/file",
+        "category": "security",
+        "severity": "high",
+        "detail": "d",
+        "fix": "f",
+        "evidence": [{"file": "app/r.js", "line": 11}],
+    }
+    msg, err = _report(tools, args, result, set(), findings, {0})
+    assert err and "candidate 0" in msg and "record_verdict" in msg and not result.new_issues
+    other = {**args, "title": "Open redirect", "evidence": [{"file": "app/r.js", "line": 18}]}
+    msg, err = _report(tools, other, result, set(), findings, {0})
+    assert not err and len(result.new_issues) == 1
+    again = {
+        **other,
+        "title": "Redirect to any site",
+        "evidence": [{"file": "app/r.js", "line": 17}],
+    }
+    msg, err = _report(tools, again, result, set(), findings, {0})
+    assert err and "already reported" in msg
+
+
+def test_python_order_by_from_an_allow_list_is_identifier_interpolation():
+    from app.analysis.patterns import scan_patterns
+
+    py = (
+        "SORTS = {'new': 'created_at', 'name': 'name'}\n"
+        "def items(db, sort):\n"
+        "    order_by = SORTS.get(sort, 'created_at')\n"
+        "    return db.execute(f\"SELECT * FROM items WHERE owner = :o ORDER BY {order_by}\", {'o': 1})\n"
+        "def bad(db, item_id):\n"
+        '    return db.execute(f"SELECT * FROM items WHERE id = {item_id}")\n'
+    )
+    rules = {(f.rule_id, f.line) for f in scan_patterns(Repo.from_dict({"app/q.py": py}))}
+    assert ("sql-identifier-interpolation", 4) in rules and ("sql-injection-concat", 4) not in rules
+    assert ("sql-injection-concat", 6) in rules

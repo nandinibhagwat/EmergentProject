@@ -314,9 +314,23 @@ IDENTIFIER_SLOT = re.compile(
 TEMPLATE_SLOT = re.compile(r"\$\{[^}]*\}")
 
 
+PY_SLOT = re.compile(r"(?<!\{)\{([^{}]*)\}(?!\})")
+PY_IDENTIFIER_SLOT = re.compile(
+    r"(?i)\s*[\w.]*(column|col|field|table|order|sort|direction|dir|key)s?(?![a-z])[\w.]*\s*(![rsa])?"
+)
+
+
 def _sql_only_interpolates_identifiers(text: str, start: int) -> bool:
     """A template whose values all go through placeholders and whose only ${...} slots
     are column or table names: not value injection, but the names must be allow-listed."""
+    fstring = re.compile(r"""\(\s*f(["'])""").search(text, start, start + 120)
+    if fstring:  # Python f-string: {order_by}, {sort_column}
+        quote = fstring.group(1)
+        body_start = fstring.end()
+        end = text.find(quote, body_start)
+        sql = text[body_start : end if end > 0 else body_start + 600]
+        slots = PY_SLOT.findall(sql)
+        return bool(slots) and all(PY_IDENTIFIER_SLOT.fullmatch(slot) for slot in slots)
     end = text.find("`", text.find("`", start) + 1)
     sql = text[start : end if end > 0 else start + 600]
     slots = TEMPLATE_SLOT.findall(sql)
