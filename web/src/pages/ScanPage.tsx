@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
-import { api, type AgentDecision, type AgentFix, type Feature, type Finding, type LabelPair, type Report, type ScanDetail, type Severity } from "../api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, type AgentDecision, type AgentFix, type Feature, type Finding, type FixJob, type LabelPair, type Report, type ScanDetail, type Severity } from "../api";
 import { Link } from "../router";
 import { ago, Grade, ScoreCard, Sev, Status, Tabs } from "../ui";
 import FeatureGraph from "./FeatureGraph";
 import { EffortBadge, FindingItem } from "./FindingItem";
 import { FixIt, RiskBadge, TradeoffList } from "./FixIt";
+import { FixQueueProvider, QueueStatus, useFixJobs } from "./FixQueue";
 import Overview from "./Overview";
 
 type TabKey = "overview" | "plan" | "features" | "findings" | "deploy" | "live" | "changes" | "teach" | "review";
@@ -14,6 +15,10 @@ export default function ScanPage({ id }: { id: string }) {
   const [scan, setScan] = useState<ScanDetail | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<TabKey>("overview");
+  // A background fix finished: load the report again so it shows up.
+  const reload = useCallback(() => {
+    api.scan(id).then(setScan, () => {});
+  }, [id]);
 
   useEffect(() => {
     let stop = false;
@@ -65,7 +70,11 @@ export default function ScanPage({ id }: { id: string }) {
       </>
     );
 
-  const r = scan.report;
+  return <ScanReport scan={scan} report={scan.report} tab={tab} setTab={setTab} back={back} onFixed={reload} />;
+}
+
+function ScanReport({ scan, report: r, tab, setTab, back, onFixed }: { scan: ScanDetail; report: Report; tab: TabKey; setTab: (t: TabKey) => void; back: React.ReactNode; onFixed: () => void }) {
+  const { queue, jobs } = useFixJobs(scan.id, r, onFixed);
   const diff = scan.diff && !scan.diff.baseline ? scan.diff : null;
   const tabs: [TabKey, string][] = [
     ["overview", "Overview"],
@@ -128,10 +137,11 @@ export default function ScanPage({ id }: { id: string }) {
         ))}
       </div>
 
+      <FixQueueProvider value={queue}>
       <div className="screen-only">
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {tab === "overview" && <Overview report={r} />}
-      {tab === "plan" && <FixPlan report={r} scanId={scan.id} projectId={scan.project_id} />}
+      {tab === "plan" && <FixPlan report={r} scanId={scan.id} projectId={scan.project_id} jobs={jobs} />}
       {tab === "features" && <Features report={r} />}
       {tab === "findings" && <AllFindings findings={r.findings} />}
       {tab === "deploy" && <DeployChecklist report={r} />}
@@ -151,6 +161,7 @@ export default function ScanPage({ id }: { id: string }) {
           </ul>
         </section>
       </div>
+      </FixQueueProvider>
     </>
   );
 }
@@ -161,7 +172,7 @@ const BUCKETS = [
   ["safe_to_skip", "Safe to skip for now", "Minor issues in low-importance features. Fixing them costs more than it saves today."],
 ] as const;
 
-function AgentFixes({ fixes, rejected, scanId, projectId }: { fixes: AgentFix[]; rejected: { title: string; why: string; history?: string[] }[]; scanId: string; projectId: string }) {
+function AgentFixes({ fixes, rejected, scanId, projectId, status }: { fixes: AgentFix[]; rejected: { title: string; why: string; history?: string[] }[]; scanId: string; projectId: string; status?: React.ReactNode }) {
   const [repo, setRepo] = useState<string | null>(null);
   useEffect(() => {
     api.project(projectId).then((p) => setRepo(p.repo_url), () => setRepo(null));
@@ -170,6 +181,7 @@ function AgentFixes({ fixes, rejected, scanId, projectId }: { fixes: AgentFix[];
     <section className="card agent-fixes">
       <h2>Fixes written by the AI agent</h2>
       <p className="muted small">Each change was checked (syntax, undefined names, unused functions, leftover notes, and that every existing call still gets the same values), applied to a copy of your code, and the scanner ran again. The code was checked, not run. Nothing changes in your repository until you press Fix it and approve the tradeoffs.</p>
+      {status}
       {rejected.length > 0 && (
         <ul className="small plain">
           {rejected.map((r) => (
@@ -191,6 +203,8 @@ function AgentFixes({ fixes, rejected, scanId, projectId }: { fixes: AgentFix[];
             </span>
             {x.tradeoffs && <RiskBadge t={x.tradeoffs} />}
             {x.applied && <span className="tag verified">PR #{x.applied.number}</span>}
+            {x.covers && x.covers.length > 1 && <span className="tag">One patch, {x.covers.length} places</span>}
+            {x.cached_from && <span className="tag faint" title={`Written for this same commit on ${x.cached_from}`}>Reused</span>}
           </summary>
           <p>{x.summary}</p>
           {x.tradeoffs && (
@@ -221,12 +235,12 @@ function AgentFixes({ fixes, rejected, scanId, projectId }: { fixes: AgentFix[];
   );
 }
 
-function FixPlan({ report, scanId, projectId }: { report: Report; scanId: string; projectId: string }) {
+function FixPlan({ report, scanId, projectId, jobs }: { report: Report; scanId: string; projectId: string; jobs: FixJob[] }) {
   const featName = useMemo(() => Object.fromEntries(report.features.map((f) => [f.key, f.name])), [report]);
   return (
     <>
-      {((report.fixes?.length ?? 0) > 0 || (report.agent?.fixes_rejected?.length ?? 0) > 0) && (
-        <AgentFixes fixes={report.fixes ?? []} rejected={report.agent?.fixes_rejected ?? []} scanId={scanId} projectId={projectId} />
+      {((report.fixes?.length ?? 0) > 0 || (report.agent?.fixes_rejected?.length ?? 0) > 0 || jobs.length > 0) && (
+        <AgentFixes fixes={report.fixes ?? []} rejected={report.agent?.fixes_rejected ?? []} scanId={scanId} projectId={projectId} status={<QueueStatus jobs={jobs} report={report} />} />
       )}
       {BUCKETS.map(([key, title, hint]) => {
         const rows = report.priorities.filter((p) => p.bucket === key);

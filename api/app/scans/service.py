@@ -12,6 +12,7 @@ from app.agent.runner import make_runner
 from app.analysis.live import run_live_checks
 from app.analysis.repo import RepoTooLargeError
 from app.analysis.report import build_report, compare, gate_verdict
+from app.autofix.jobs import queue_after_scan
 from app.config import get_settings
 from app.db import session_for
 from app.models import AgentDecision, Project, Scan
@@ -74,6 +75,7 @@ def run_scan(
                 live_runner=live_runner,
                 agent=agent,
                 earlier=earlier,
+                fixes_in_scan=not settings.fix_queue_enabled,
             )
         finally:
             if osv_client:
@@ -90,6 +92,10 @@ def run_scan(
             diff = compare(previous, report)
             verdict = gate_verdict(report, diff, policy)
             report["verdict"] = verdict
+            if agent is not None and settings.fix_queue_enabled:
+                report["fix_queue"] = queue_after_scan(
+                    db, scan_id, db.get(Scan, scan_id).team_id, actor, report
+                )
             decisions = _decisions(report, repo)
             s = report["scores"]
             db.execute(
