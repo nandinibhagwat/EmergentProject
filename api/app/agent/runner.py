@@ -78,18 +78,51 @@ class ShipgateAgent:
         )
 
 
+def provider(settings) -> str | None:
+    """Which model provider this deployment uses: anthropic, gemini, or None (agent off)."""
+    if not getattr(settings, "agent_enabled", True):
+        return None
+    anthropic_key = (getattr(settings, "anthropic_api_key", None) or "").strip()
+    gemini_key = (getattr(settings, "gemini_api_key", None) or "").strip()
+    choice = getattr(settings, "agent_provider", "auto")
+    if choice == "anthropic":
+        return "anthropic" if anthropic_key else None
+    if choice == "gemini":
+        return "gemini" if gemini_key else None
+    if anthropic_key:
+        return "anthropic"
+    if gemini_key:
+        return "gemini"
+    return None
+
+
 def make_runner(settings, on_stage=None) -> ShipgateAgent | None:
     """The agent for this deployment, or None when no API key is configured."""
-    if not settings.agent_enabled or not settings.anthropic_api_key:
+    which = provider(settings)
+    if which is None:
         return None
-    import anthropic
-
-    return ShipgateAgent(
-        client=anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=120, max_retries=2),
-        model=settings.agent_model,
+    common = dict(
         effort=settings.agent_effort,
         max_findings=settings.agent_max_findings,
         max_turns=settings.agent_max_turns,
         triage_seconds=settings.agent_time_budget_seconds,
         on_stage=on_stage,
+    )
+    if which == "gemini":
+        from app.agent.gemini import GeminiClient
+
+        return ShipgateAgent(
+            client=GeminiClient(settings.gemini_api_key.strip(), timeout=120),
+            model=settings.gemini_model,
+            fallbacks=False,
+            **common,
+        )
+    import anthropic
+
+    return ShipgateAgent(
+        client=anthropic.Anthropic(
+            api_key=settings.anthropic_api_key.strip(), timeout=120, max_retries=2
+        ),
+        model=settings.agent_model,
+        **common,
     )

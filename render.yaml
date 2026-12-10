@@ -19,8 +19,12 @@ services:
         generateValue: true
       - key: GITHUB_TOKEN
         sync: false # optional, read-only token: private repos and higher rate limits
+      - key: GEMINI_API_KEY
+        sync: false # turns on the AI agent with Google Gemini; paste it in the Render dashboard
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
       - key: ANTHROPIC_API_KEY
-        sync: false # optional: turns on the AI triage agent; paste it in the Render dashboard
+        sync: false # optional: runs the agent on Claude instead (preferred when both are set)
       - key: AGENT_MODEL
         value: claude-opus-5-5
       - key: RUN_WORKER

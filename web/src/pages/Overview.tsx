@@ -140,7 +140,7 @@ export default function Overview({ report: r }: { report: Report }) {
         <div className="engines small">
           <span className="muted">Decided by:</span>
           <span className={`tag ${r.engine.triage === "agent" ? "owasp" : ""}`}>
-            Checking each finding: {r.engine.triage === "agent" ? `AI agent (${r.agent?.model ?? "Claude"})` : "AI agent off"}
+            Checking each finding: {r.engine.triage === "agent" ? `AI agent (${r.agent?.model ?? "AI model"})` : "AI agent off"}
           </span>
           {([["secret", "Secret detection"], ["impact", "What breaks together"], ["importance", "Feature importance"]] as const).map(([k, label]) => (
             <span key={k} className={`tag ${r.engine![k] !== "rules" ? "owasp" : ""}`}>

@@ -39,10 +39,14 @@ class Settings(BaseSettings):
     live_checks_enabled: bool = True
     public_base_url: str = "http://localhost:8000"  # used in CI instructions shown to users
 
-    # AI triage agent. Off until ANTHROPIC_API_KEY is set in the host's environment.
+    # AI agent. Off until GEMINI_API_KEY or ANTHROPIC_API_KEY is set in the host's
+    # environment. With both set, AGENT_PROVIDER picks (auto prefers Anthropic).
     anthropic_api_key: str | None = None
+    gemini_api_key: str | None = None
+    agent_provider: Literal["auto", "anthropic", "gemini"] = "auto"
     agent_enabled: bool = True
-    agent_model: str = "claude-opus-5-5"
+    agent_model: str = "claude-opus-5-5"  # used with Anthropic
+    gemini_model: str = "gemini-3.8-flash"  # used with Gemini
     agent_effort: Literal["low", "medium", "high", "xhigh", "max"] = "high"
     agent_max_findings: int = 30
     agent_max_turns: int = 40
