@@ -48,7 +48,10 @@ environment variable with no fallback, and stop with a clear error at startup wh
 it is missing (Python: os.environ["NAME"] or raise; Node: throw if \
 process.env.NAME is unset).
 - If the code starts reading a new environment variable, add it to the project's \
-env template (.env.example or similar) with an empty or <placeholder> value.
+env template (.env.example or similar) with an empty or <placeholder> value. Touch no \
+other line of that file: comments and other settings stay exactly as they are.
+- Lines shown with [masked] hide a value: copy such a line unchanged or leave it out of \
+the edit. Never move [masked] to another line or write it as new text.
 - Only change what the issue needs; do not rename or reformat unrelated code.
 - For a complex function, the issue gives the complexity limit and how it is counted. \
 Aim well below the limit, and keep each new helper below it too; the re-scan tells \
@@ -116,6 +119,32 @@ def _locate(original: str, find: str) -> re.Match | None:
     return matches[0]
 
 
+def _restore_masked_lines(find: str, original: str, replace: str) -> tuple[str | None, str]:
+    """Put hidden values back, but only on lines copied unchanged from the snippet.
+
+    A line of the replacement that contains [masked] must be one of the snippet's own
+    masked lines, word for word; it then gets its original text back. Anything else
+    (a mask moved to another line, a changed masked line, a new one) is refused, so a
+    hidden value can never land somewhere new or replace other text."""
+    find_lines, orig_lines = find.split("\n"), original.split("\n")
+    if len(find_lines) != len(orig_lines):
+        return None, "A hidden value spans lines; copy the snippet again from read_file."
+    restore = {f: o for f, o in zip(find_lines, orig_lines, strict=True) if MASK in f}
+    out = []
+    for line in replace.split("\n"):
+        if MASK not in line:
+            out.append(line)
+        elif line in restore:
+            out.append(restore[line])
+        else:
+            return None, (
+                f"The replacement line '{line.strip()[:80]}' holds [masked] but is not copied "
+                "unchanged from the snippet. Keep masked lines exactly as they are, or leave "
+                "them out of the edit; never move [masked] to another line."
+            )
+    return "\n".join(out), ""
+
+
 def apply_edits(repo: Repo, edits: list[dict]) -> tuple[dict[str, str], str | None]:
     """Apply edits to copies of the files. Returns the changed files, or an error."""
     changed: dict[str, str] = {}
@@ -123,12 +152,6 @@ def apply_edits(repo: Repo, edits: list[dict]) -> tuple[dict[str, str], str | No
         path, find, replace = e.get("file"), e.get("find") or "", e.get("replace") or ""
         if path not in repo.files:
             return {}, f"No file named {path}."
-        if replace.count(MASK) > find.count(MASK):
-            return (
-                {},
-                "The replacement may only keep the [masked] values its snippet already holds; "
-                "never add one. Read new secrets from the environment.",
-            )
         if not find.strip():
             return {}, "Each edit needs a snippet to find."
         text = changed.get(path, repo.files[path])
@@ -138,10 +161,14 @@ def apply_edits(repo: Repo, edits: list[dict]) -> tuple[dict[str, str], str | No
                 {},
                 f"The snippet to find in {path} must appear exactly once; copy it from read_file.",
             )
-        parts = replace.split(MASK)  # masked values the snippet held, kept where they were
-        hidden = list(match.groups())
-        replace = parts[0] + "".join(h + p for h, p in zip(hidden, parts[1:], strict=False))
+        if MASK in replace:
+            replace, error = _restore_masked_lines(find, match.group(0), replace)
+            if replace is None:
+                return {}, error
         changed[path] = text[: match.start()] + replace + text[match.end() :]
+    for path, new in changed.items():
+        if MASK in new and MASK not in repo.files[path]:  # last line of defence
+            return {}, f"The change would write the text [masked] into {path}."
     return changed, None
 
 
@@ -222,6 +249,64 @@ def env_template_problems(repo: Repo, changed: dict[str, str]) -> list[str]:
         f"{it} there with an empty or <placeholder> value (e.g. {missing[0]}=) so whoever "
         f"deploys knows to set {it}."
     ]
+
+
+IMPORT_LINE = re.compile(r"^\s*(import\s|from\s+\S+\s+import\s|(const|let|var)\s+.*=\s*require\()")
+KEY_LINE = re.compile(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=")
+SECRET_FIX_WINDOW = 12  # lines around the finding a secret fix may change
+
+
+def _changed_spans(old: str, new: str):
+    """(first old line, last old line, removed lines, added lines) for each change."""
+    a, b = old.splitlines(), new.splitlines()
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
+        if tag != "equal":
+            yield i1 + 1, max(i1 + 1, i2), a[i1:i2], b[j1:j2]
+
+
+def scope_problems(repo: Repo, changed: dict[str, str], target: Finding) -> list[str]:
+    """Changes outside what the issue needs: lines of an env template other than the
+    variables the code now reads, and, for a secret, code far from the finding."""
+    from app.analysis.explain import family
+
+    problems = []
+    needed = set()
+    for p, text in changed.items():
+        if not ENV_TEMPLATES.search(p):
+            needed |= _env_names(text)
+    for p, new in changed.items():
+        if not ENV_TEMPLATES.search(p):
+            continue
+        for _start, _end, removed, added in _changed_spans(repo.files[p], new):
+            for line in removed + added:
+                if not line.strip():
+                    continue
+                m = KEY_LINE.match(line)
+                if not m or m.group(1) not in needed:
+                    problems.append(
+                        f"{p}: the change touches a line the fix does not need: "
+                        f"'{line.strip()[:80]}'. In an env template only add or blank out the "
+                        "variables the code now reads; leave every other line as it is."
+                    )
+                    break
+            else:
+                continue
+            break
+    is_secret = family(target.rule_id, target.category)[0] == "Secrets"
+    if is_secret and target.file in changed and target.line:
+        lo, hi = target.line - SECRET_FIX_WINDOW, target.line + SECRET_FIX_WINDOW
+        for start, end, removed, added in _changed_spans(
+            repo.files[target.file], changed[target.file]
+        ):
+            if end < lo or start > hi:
+                if all(not ln.strip() or IMPORT_LINE.match(ln) for ln in removed + added):
+                    continue  # imports at the top are fine
+                problems.append(
+                    f"{target.file}: lines {start}-{end} are far from the secret at line "
+                    f"{target.line}; change only the lines that hold or load the secret."
+                )
+                break
+    return problems
 
 
 ROTATE_NOTE = (
@@ -355,6 +440,8 @@ def run_fixes(
             return f"No more attempts for issue {iid}.", True
         changed, error = apply_edits(repo, args.get("edits") or [])
         if error:
+            history.setdefault(iid, []).append(f"Not applied: {error}")
+            result.rejected[iid] = error[:400]
             return f"Not applied: {error}", True
         changed = {p: t for p, t in changed.items() if t != repo.files[p]}
         diff = unified_diff(repo, changed)
@@ -367,7 +454,11 @@ def run_fixes(
                 "say in one sentence why it cannot be fixed in code.",
                 True,
             )
-        problems = check_patch(repo, changed) + env_template_problems(repo, changed)
+        problems = (
+            check_patch(repo, changed)
+            + env_template_problems(repo, changed)
+            + scope_problems(repo, changed, findings[iid])
+        )
         if problems:
             measured = ""
             if findings[iid].rule_id == "complex-function":

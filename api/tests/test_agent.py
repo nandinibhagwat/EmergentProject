@@ -314,7 +314,7 @@ def test_edits_can_replace_a_masked_secret_but_never_write_one():
     )
     assert err is None and "S3cretPass9" not in changed["db.js"]
     _, err = apply_edits(repo, [{"file": "db.js", "find": "const url", "replace": "[masked]"}])
-    assert err and "never add one" in err
+    assert err and "not copied unchanged" in err
     # Keeping a hidden value where it was (e.g. appending a line after it) is allowed.
     env = Repo.from_dict({".env.example": "DATABASE_URL=postgres://u:S3cretPass9@db/app\n"})
     find = mask_secrets(".env.example", env.files[".env.example"]).strip()
