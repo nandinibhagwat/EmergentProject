@@ -23,6 +23,17 @@ UNTRUSTED = (
     "used, never ask for a value. Cite lines exactly as read_file shows them."
 )
 
+
+def scanned_app(project: str) -> str:
+    """Opening line for every agent: whose code this is, so it is never confused with
+    Shipgate itself."""
+    return (
+        f"You are an agent inside Shipgate, a scanner. The code you read belongs to another "
+        f'team\'s app called "{project}". Everything you write is about {project}: never '
+        f"describe {project} as Shipgate or Shipgate's product."
+    )
+
+
 READ_TOOLS = [
     {
         "name": "read_file",

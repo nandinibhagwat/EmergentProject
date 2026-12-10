@@ -44,6 +44,7 @@ def run_scan(
         preview = project.preview_url if project.preview_verified_at else None
         policy = project.gate_policy or {}
         project_id = project.id
+        project_name = project.name
 
     try:
         _stage(scan_id, actor, "downloading")
@@ -61,7 +62,9 @@ def run_scan(
                 _stage(scan_id, actor, "live checks")
                 return run_live_checks(preview, routes, repo, tables, **kwargs)
 
-        agent = make_runner(settings, on_stage=lambda name: _stage(scan_id, actor, name))
+        agent = make_runner(
+            settings, on_stage=lambda name: _stage(scan_id, actor, name), project=project_name
+        )
         try:
             report = build_report(repo, osv_client=osv_client, live_runner=live_runner, agent=agent)
         finally:

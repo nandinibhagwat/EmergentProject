@@ -80,12 +80,14 @@ def build_report(
             imp.score = float(judged["score"])
             cited = ", ".join(f"{e['file']}:{e['line']}" for e in judged["evidence"])
             why = judged["reason"] + (f" ({cited})" if cited else "")
-            if judged.get("why_not_model"):
-                why += f" Trained model said {round(imp.signals['model_score'])}: "
-                why += judged["why_not_model"]
+            if judged.get("rank"):
+                why += (
+                    f" Ranked {judged['rank']} of {judged['of']}, with {judged['points']:g} of"
+                    f" the app's 100 importance points."
+                )
             imp.reasons = [why] + imp.reasons
             imp.agent = {
-                k: judged.get(k) for k in ("handles", "reach", "why_not_model", "evidence")
+                k: judged.get(k) for k in ("handles", "reach", "rank", "of", "points", "evidence")
             }
         _add_stats(agent_out, feature_result.stats)
         agent_out["features_judged"] = len(feature_result.importance)

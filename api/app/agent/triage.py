@@ -18,6 +18,7 @@ from app.agent.loop import (  # noqa: F401  (mask_secrets is re-exported)
     RepoTools,
     mask_secrets,
     run_loop,
+    scanned_app,
 )
 from app.analysis.model import SEVERITY_ORDER, Finding, Route
 from app.analysis.repo import Repo
@@ -30,8 +31,7 @@ NEVER_DISMISSED = {"deps-vulnerable"}
 MAX_NEW_ISSUES = 10
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 
-SYSTEM = f"""You are the security agent of Shipgate, a tool that tells founders whether \
-their web app is safe to ship. Static rules have flagged candidate issues in a \
+SYSTEM = f"""You are the security reviewer. Static rules have flagged candidate issues in a \
 repository. Rules are often wrong: a password that only opens a throwaway CI \
 database, SQL where every value goes through placeholders, a key that is a \
 documented public key, code that only runs in tests.
@@ -144,6 +144,7 @@ def run_triage(
     fallbacks: bool = True,
     routes: list[Route] | None = None,
     investigate: bool = True,
+    project: str = "the app",
 ) -> TriageResult:
     """Ask the agent for a verdict on each candidate, then for issues the rules missed."""
     tools = RepoTools(repo)
@@ -182,7 +183,7 @@ def run_triage(
         client,
         model=model,
         effort=effort,
-        system=SYSTEM,
+        system=scanned_app(project) + "\n\n" + SYSTEM,
         tools=TOOLS if investigate else [t for t in TOOLS if t["name"] != "report_issue"],
         first_message=f"{task} Repository files, routes and candidates:\n"
         + json.dumps(overview, indent=1),

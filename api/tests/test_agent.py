@@ -178,44 +178,58 @@ def test_dismissal_without_evidence_is_refused():
     assert report["agent"]["dismissed"] == []
 
 
-def test_feature_agent_overrides_model_judgement_with_evidence():
+def test_feature_agent_ranks_features_with_a_shared_budget():
     model_score = {}
 
     def read_turn(req):
+        assert '"leaky"' in req["system"] and "never describe" in req["system"]
         payload = first_payload(req)
         model_score.update({f["feature"]: f["model_importance"] for f in payload})
         assert {"item", "order"} <= model_score.keys(), model_score
         return response([tool_use("read_file", {"path": "server.js"}, 0)])
 
-    def order(score, why=None, i=1):
-        args = {
-            "feature": "order",
-            "handles": ["money", "personal_data"],
+    def entry(key, points, line, reason="Takes customer orders: leaky earns nothing without it."):
+        return {
+            "feature": key,
+            "points": points,
+            "handles": ["money"] if key == "order" else ["main_job"],
             "reach": "everyone",
-            "importance": score,
-            "reason": "Takes customer orders: the business earns nothing without it.",
-            "evidence": [{"file": "server.js", "line": 7}],
+            "reason": reason,
+            "evidence": [{"file": "server.js", "line": line}],
         }
-        if why:
-            args["why_not_model"] = why
-        return tool_use("record_feature", args, i)
 
-    def features_turn(req):
+    others = lambda: [k for k in model_score if k not in ("order", "item")]  # noqa: E731
+
+    def ranking(order_pts, item_pts, reason=None):
+        rest = others()
+        left = 100 - order_pts - item_pts
+        tail = [entry(k, left // len(rest) if rest else 0, 1) for k in rest]
+        if rest:
+            tail[0]["points"] += left - sum(t["points"] for t in tail)
+        if not rest:
+            order_pts += left
+        first = entry("order", order_pts, 7, reason) if reason else entry("order", order_pts, 7)
+        return [first, entry("item", item_pts, 3)] + tail
+
+    def bad_turn(req):
         return response(
             [
-                order(min(100, model_score["order"] + 40)),
+                tool_use("score_features", {"ranking": ranking(10, 60)}, 1),  # not in order
                 tool_use(
-                    "record_feature",
-                    {
-                        "feature": "item",
-                        "handles": ["main_job"],
-                        "reach": "everyone",
-                        "importance": 40,
-                        "reason": "Cites a line it never read.",
-                        "evidence": [{"file": "package.json", "line": 1}],
-                    },
+                    "score_features",
+                    {"ranking": ranking(60, 30, "The core product job of Shipgate.")},
                     2,
                 ),
+            ]
+        )
+
+    def good_turn(req):
+        results = req["messages"][-1]["content"]
+        assert results[0]["is_error"] and "most to least" in results[0]["content"]
+        assert results[1]["is_error"] and "not Shipgate" in results[1]["content"]
+        return response(
+            [
+                tool_use("score_features", {"ranking": ranking(60, 30)}, 3),
                 tool_use(
                     "record_link",
                     {
@@ -225,30 +239,24 @@ def test_feature_agent_overrides_model_judgement_with_evidence():
                         "reason": "Orders reference items by id.",
                         "evidence": [{"file": "server.js", "line": 8}],
                     },
-                    3,
+                    4,
                 ),
             ]
         )
 
-    def retry_turn(req):
-        results = req["messages"][-1]["content"]
-        assert results[0]["is_error"] and "far from the model" in results[0]["content"]
-        assert results[1]["is_error"] and "own code" in results[1]["content"]
-        assert not results[2]["is_error"]
-        why = "The model only counted routes; the code shows this route takes payment details."
-        return response([order(min(100, model_score["order"] + 40), why, 4)])
-
     # Triage gets no verdicts (its first call answers 'done'), then the feature agent runs.
-    report = build_report(
-        Repo.from_dict(FILES), agent=agent([DONE, read_turn, features_turn, retry_turn])
-    )
+    runner = agent([DONE, read_turn, bad_turn, good_turn])
+    runner.project = "leaky"
+    report = build_report(Repo.from_dict(FILES), agent=runner)
     feats = {f["key"]: f for f in report["features"]}
-    expected = min(100, model_score["order"] + 40)
-    assert feats["order"]["importance"] == expected and feats["order"]["importance_by"] == "agent"
+    n = len(model_score)
+    order_pts = 60 if n > 2 else 70
+    assert feats["order"]["importance"] == min(100, order_pts * n / 2)
+    assert feats["item"]["importance"] == min(100, 30 * n / 2)
+    assert feats["order"]["importance_by"] == "agent"
     assert round(feats["order"]["importance_model"]) == model_score["order"]
-    assert feats["order"]["importance_agent"]["handles"] == ["money", "personal_data"]
-    assert "Trained model said" in feats["order"]["importance_reasons"][0]
-    assert feats["item"]["importance_by"] == "model"  # unread evidence, so the model's guess stays
+    assert feats["order"]["importance_agent"]["rank"] == 1
+    assert "Ranked 1 of" in feats["order"]["importance_reasons"][0]
     link = next(i for i in feats["item"]["impact"] if i["feature"] == "order")
     assert link["probability"] == 0.7 and link["by"] == "agent"
     assert report["engine"]["importance"] == "agent" and report["engine"]["impact"] == "agent"

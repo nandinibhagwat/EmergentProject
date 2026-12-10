@@ -28,6 +28,7 @@ class ShipgateAgent:
     fix_count: int = 3
     fallbacks: bool = True
     on_stage: object = None  # callable(stage_name) to show progress
+    project: str = "the app"  # the scanned project's name, so the agent never confuses it
 
     def _stage(self, name: str) -> None:
         if callable(self.on_stage):
@@ -46,6 +47,7 @@ class ShipgateAgent:
             time_budget_s=self.triage_seconds,
             fallbacks=self.fallbacks,
             routes=routes,
+            project=self.project,
         )
 
     def features(
@@ -61,6 +63,7 @@ class ShipgateAgent:
             effort=self.effort,
             time_budget_s=self.features_seconds,
             fallbacks=self.fallbacks,
+            project=self.project,
         )
 
     def fixes(self, repo: Repo, findings: list[Finding], targets: list[int]) -> FixResult:
@@ -75,6 +78,7 @@ class ShipgateAgent:
             time_budget_s=self.fixes_seconds,
             fallbacks=self.fallbacks,
             limit=self.fix_count,
+            project=self.project,
         )
 
 
@@ -96,7 +100,7 @@ def provider(settings) -> str | None:
     return None
 
 
-def make_runner(settings, on_stage=None) -> ShipgateAgent | None:
+def make_runner(settings, on_stage=None, project: str | None = None) -> ShipgateAgent | None:
     """The agent for this deployment, or None when no API key is configured."""
     which = provider(settings)
     if which is None:
@@ -107,6 +111,7 @@ def make_runner(settings, on_stage=None) -> ShipgateAgent | None:
         max_turns=settings.agent_max_turns,
         triage_seconds=settings.agent_time_budget_seconds,
         on_stage=on_stage,
+        project=(project or "the app").strip()[:80] or "the app",
     )
     if which == "gemini":
         from app.agent.gemini import GeminiClient

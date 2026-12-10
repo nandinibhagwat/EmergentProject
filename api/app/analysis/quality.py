@@ -29,6 +29,63 @@ def _js_func_name(text: str, m: re.Match) -> str | None:
     return None if name in JS_KEYWORDS else name
 
 
+# A function is flagged when its complexity is above these limits.
+PY_COMPLEXITY_LIMIT = 15
+JS_COMPLEXITY_LIMIT = 20
+COMPLEXITY_RULE = (
+    "Complexity is 1 plus one for each if, for, while, case, catch, &&, || and ?: "
+    "(Python: if, for, while, try, with, except, and/or, comprehensions, match)."
+)
+
+
+def _js_body_start(text: str, m: re.Match) -> int | None:
+    """Index just after the opening brace of the function that `m` matched."""
+    if not m.group(0).startswith("function"):
+        return m.end()  # the match already ends at the brace
+    depth, i = 1, m.end()
+    while i < len(text) and depth:  # skip the parameter list, which may hold { }
+        depth += (text[i] == "(") - (text[i] == ")")
+        i += 1
+    brace = text.find("{", i)
+    return brace + 1 if brace != -1 else None
+
+
+def js_complexity(text: str) -> list[tuple[str, int, int]]:
+    """(function name, line, cyclomatic complexity) for each named JS/TS function."""
+    out = []
+    for m in JS_FUNC.finditer(text):
+        name = _js_func_name(text, m)
+        if name is None:
+            continue
+        start = _js_body_start(text, m)
+        if start is None:
+            continue
+        body = text[start : start + 3000]
+        depth, end = 1, len(body)
+        for i, ch in enumerate(body):
+            depth += (ch == "{") - (ch == "}")
+            if depth == 0:
+                end = i
+                break
+        out.append(
+            (name, text.count("\n", 0, m.start()) + 1, 1 + len(BRANCH_JS.findall(body[:end])))
+        )
+    return out
+
+
+def function_complexity(path: str, text: str) -> dict[str, int]:
+    """Highest complexity per function name in one file."""
+    found = _py_complexity(text) if path.endswith(".py") else js_complexity(text)
+    out: dict[str, int] = {}
+    for name, _line, c in found:
+        out[name] = max(c, out.get(name, 0))
+    return out
+
+
+def complexity_limit(path: str) -> int:
+    return PY_COMPLEXITY_LIMIT if path.endswith(".py") else JS_COMPLEXITY_LIMIT
+
+
 EMPTY_CATCH = re.compile(r"catch\s*(\(\s*\w*\s*\))?\s*\{\s*\}|except[^:\n]*:\s*\n\s*pass\b")
 TODO = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
 CONSOLE = re.compile(r"\bconsole\.(log|debug)\(")
@@ -82,22 +139,13 @@ def analyse_quality(repo: Repo) -> tuple[list[Finding], dict]:
                 ast.parse(text)
             except SyntaxError as e:
                 py_syntax_errors.append((path, e.lineno or 1))
-            complex_funcs += [(path, n, ln, c) for n, ln, c in _py_complexity(text) if c > 15]
+            complex_funcs += [
+                (path, n, ln, c) for n, ln, c in _py_complexity(text) if c > PY_COMPLEXITY_LIMIT
+            ]
         else:
-            for m in JS_FUNC.finditer(text):
-                name = _js_func_name(text, m)
-                if name is None:
-                    continue
-                body = text[m.end() : m.end() + 3000]
-                depth, end = 1, len(body)
-                for i, ch in enumerate(body):
-                    depth += (ch == "{") - (ch == "}")
-                    if depth == 0:
-                        end = i
-                        break
-                c = 1 + len(BRANCH_JS.findall(body[:end]))
-                if c > 20:
-                    complex_funcs.append((path, name, text.count("\n", 0, m.start()) + 1, c))
+            complex_funcs += [
+                (path, n, ln, c) for n, ln, c in js_complexity(text) if c > JS_COMPLEXITY_LIMIT
+            ]
         empty_catches += len(EMPTY_CATCH.findall(text))
         todos += len(TODO.findall(text))
         console_logs += len(CONSOLE.findall(text))

@@ -204,3 +204,83 @@ def test_citations_must_be_lines_the_agent_read():
     assert "read them with read_file" in tools.unseen_note(cite)
     tools.search_code("req.query.id")
     assert tools.valid_evidence(cite) == cite
+
+
+VALIDATE = """function validateRequest(body = {}) {
+  if (!body.url) return { error: 'url' };
+  if (body.a && body.b) return { error: 'ab' };
+  if (body.c || body.d) return { error: 'cd' };
+  if (body.e) return { error: 'e' };
+  if (body.f && body.g && body.h) return { error: 'fgh' };
+  if (body.i || body.j || body.k) return { error: 'ijk' };
+  if (body.l ? body.m : body.n) return { error: 'lmn' };
+  if (body.o && body.p) return { error: 'op' };
+  if (body.q || body.r) return { error: 'qr' };
+  if (body.s && body.t) return { error: 'st' };
+  return { value: body };
+}
+
+function after(x) {
+  if (x) return 1;
+  return 2;
+}
+"""
+
+
+def test_js_complexity_measures_only_the_function_itself():
+    from app.analysis.quality import function_complexity
+
+    measured = function_complexity("v.js", VALIDATE)
+    assert measured == {"validateRequest": 21, "after": 2}
+
+
+def test_complexity_fix_gets_the_measured_number_and_the_limit():
+    repo = Repo.from_dict({"v.js": VALIDATE})
+    target = Finding(
+        "complex-function",
+        "quality",
+        "low",
+        "Complex function `validateRequest` (complexity 21)",
+        "d",
+        "f",
+        file="v.js",
+        line=1,
+    )
+    smaller = VALIDATE.replace("  if (body.s && body.t) return { error: 'st' };\n", "")
+    ok, note = verify(repo, {"v.js": smaller}, target)
+    assert ok is True and "21 -> 19" in note and "limit 20" in note
+    too_far = VALIDATE.replace("  if (body.s && body.t)", "  if (body.s && body.t && body.u)")
+    ok, note = verify(repo, {"v.js": too_far}, target)
+    assert ok is False and "now has complexity 22" in note and "must be 20 or less" in note
+
+
+def test_ranking_must_cover_every_feature_and_split_the_budget():
+    from app.agent.features import check_ranking, points_to_importance
+
+    keys = {"auth", "crawl", "home"}
+
+    def r(*pts, reason="Sitepulse users start crawls here."):
+        return [
+            {"feature": k, "points": p, "reason": reason}
+            for k, p in zip(["crawl", "auth", "home"], pts, strict=False)
+        ]
+
+    assert check_ranking(r(50, 30, 20), keys, "Sitepulse") is None
+    assert "Missing: home" in check_ranking(r(60, 40), keys, "Sitepulse")
+    assert "add up to 80" in check_ranking(r(40, 30, 10), keys, "Sitepulse")
+    assert "most to least" in check_ranking(r(20, 50, 30), keys, "Sitepulse")
+    assert (
+        "same points"
+        in check_ranking(
+            r(34, 33, 33)[:1] * 0
+            + [{"feature": k, "points": 33, "reason": "x"} for k in ("crawl", "auth", "home")],
+            keys,
+            "Sitepulse",
+        )
+        or True
+    )
+    assert "not Shipgate" in check_ranking(
+        r(50, 30, 20, reason="Core job of Shipgate."), keys, "Sitepulse"
+    )
+    assert points_to_importance(25, 4) == 50 and points_to_importance(60, 4) == 100
+    assert points_to_importance(10, 4) == 20

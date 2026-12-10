@@ -13,15 +13,23 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from app.agent.loop import MASK, READ_TOOLS, UNTRUSTED, LoopStats, RepoTools, mask_secrets, run_loop
+from app.agent.loop import (
+    MASK,
+    READ_TOOLS,
+    UNTRUSTED,
+    LoopStats,
+    RepoTools,
+    mask_secrets,
+    run_loop,
+    scanned_app,
+)
 from app.agent.patchcheck import check_patch
 from app.analysis.model import Finding
 from app.analysis.repo import Repo
 
 MAX_ATTEMPTS = 2
 
-SYSTEM = f"""You are the fix engineer of Shipgate, a tool that tells founders whether \
-their web app is safe to ship. You get the most important issues found in the app. \
+SYSTEM = f"""You are the fix engineer. You get the most important issues found in the app. \
 For each one:
 1. Read the code around it and anything it depends on.
 2. Call propose_fix with the smallest change that removes the problem without \
@@ -40,6 +48,9 @@ environment variable with no fallback, and stop with a clear error at startup wh
 it is missing (Python: os.environ["NAME"] or raise; Node: throw if \
 process.env.NAME is unset).
 - Only change what the issue needs; do not rename or reformat unrelated code.
+- For a complex function, the issue gives the complexity limit and how it is counted. \
+Aim well below the limit, and keep each new helper below it too; the re-scan tells \
+you the measured number.
 
 3. The tool checks the code (syntax, undefined names, unused functions, leftover \
 notes), applies your edits to a copy and re-runs the scanner. If it rejects the \
@@ -153,11 +164,59 @@ def verify(repo: Repo, changed: dict[str, str], target: Finding) -> tuple[bool |
             None,
             "Applied cleanly; this issue came from the agent, so the rules cannot re-check it.",
         )
+    if target.rule_id == "complex-function":
+        return _verify_complexity(repo, changed, target)
     still = [f for f in after if f.rule_id == target.rule_id and f.file == target.file]
     was = [f for f in before if f.rule_id == target.rule_id and f.file == target.file]
     if len(still) >= len(was):
         return False, f"The re-scan still finds '{target.title}' in {target.file}."
     return True, "Re-scan passed: the issue is gone and nothing new and serious appeared."
+
+
+def _measure_note(f: Finding) -> dict:
+    """For complexity issues: the limit to reach and how it is counted."""
+    if f.rule_id != "complex-function" or not f.file:
+        return {}
+    from app.analysis.quality import COMPLEXITY_RULE, complexity_limit
+
+    return {
+        "target": (
+            f"Get the function to complexity {complexity_limit(f.file)} or less; every helper "
+            f"you add must stay under it too. {COMPLEXITY_RULE}"
+        )
+    }
+
+
+def _verify_complexity(repo: Repo, changed: dict[str, str], target: Finding) -> tuple[bool, str]:
+    """Measure the function itself (and any function the change adds) against the limit."""
+    from app.analysis.quality import COMPLEXITY_RULE, complexity_limit, function_complexity
+
+    m = re.search(r"`([^`]+)`", target.title)
+    name, path = (m.group(1) if m else ""), target.file or ""
+    limit = complexity_limit(path)
+    text = changed.get(path, repo.files.get(path, ""))
+    before = function_complexity(path, repo.files.get(path, ""))
+    after = function_complexity(path, text)
+    too_high = {
+        fn: c
+        for p, t in changed.items()
+        for fn, c in function_complexity(p, t).items()
+        if c > complexity_limit(p) and c != function_complexity(p, repo.files[p]).get(fn)
+    }
+    if name in after and after[name] > limit:
+        return False, (
+            f"`{name}` now has complexity {after[name]} (was {before.get(name, '?')}); it must be "
+            f"{limit} or less. {COMPLEXITY_RULE} Move more of its branches into helpers, "
+            "or replace chains of conditions with a lookup table."
+        )
+    if too_high:
+        worst = ", ".join(f"`{fn}` ({c})" for fn, c in sorted(too_high.items()))
+        return False, f"New or changed functions are over the limit of {limit}: {worst}."
+    now = after.get(name)
+    return True, (
+        f"Re-scan passed: `{name}` complexity {before.get(name, '?')} -> "
+        f"{now if now is not None else 'removed'} (limit {limit}), nothing new and serious."
+    )
 
 
 def run_fixes(
@@ -170,6 +229,7 @@ def run_fixes(
     max_turns: int = 30,
     time_budget_s: float = 180,
     fallbacks: bool = True,
+    project: str = "the app",
     limit: int = 3,
 ) -> FixResult:
     """Fix the first `limit` targets that point at a file (in priority order)."""
@@ -227,6 +287,7 @@ def run_fixes(
             "where": f"{findings[i].file}:{findings[i].line}",
             "detail": findings[i].detail,
             "suggested_fix": findings[i].fix,
+            **_measure_note(findings[i]),
         }
         for i in targets
     ]
@@ -234,7 +295,7 @@ def run_fixes(
         client,
         model=model,
         effort=effort,
-        system=SYSTEM,
+        system=scanned_app(project) + "\n\n" + SYSTEM,
         tools=TOOLS,
         first_message="Issues to fix, most important first:\n" + json.dumps(briefs, indent=1),
         handle_tool=handle,
