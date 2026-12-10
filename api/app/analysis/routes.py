@@ -78,6 +78,120 @@ def _next_path(path: str) -> tuple[str, str] | None:
     return None
 
 
+ROUTER_CALLS = {"APIRouter": "prefix", "Blueprint": "url_prefix"}
+MOUNT_CALLS = {"include_router": "prefix", "register_blueprint": "url_prefix"}
+
+
+def _module_file(repo: Repo, here: str, module: str | None, level: int) -> str | None:
+    """The repository file a Python import points at, or None."""
+    parts = (module or "").split(".") if module else []
+    if level:
+        base = here.split("/")[:-1]
+        base = base[: len(base) - (level - 1)] if level > 1 else base
+        stems = ["/".join(base + parts)]
+    else:
+        stems = ["/".join(parts)]
+    for stem in stems:
+        for cand in (stem + ".py", stem + "/__init__.py"):
+            cand = cand.lstrip("/")
+            if cand in repo.files:
+                return cand
+            # The Python package may sit in a sub-folder of the repository (backend/app/...).
+            hits = [p for p in repo.files if p.endswith("/" + cand)]
+            if len(hits) == 1:
+                return hits[0]
+    return None
+
+
+def _kwarg(call, name: str) -> str | None:
+    import ast
+
+    for k in call.keywords:
+        if k.arg == name and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str):
+            return k.value.value
+    return None
+
+
+def python_route_prefixes(repo: Repo) -> dict[tuple[str, str], str]:
+    """Full URL prefix of each FastAPI router and Flask blueprint, by (file, variable).
+
+    `router = APIRouter(prefix="/websites")` mounted with
+    `api.include_router(websites.router, prefix="/api/v1")` serves `@router.post("/")`
+    at /api/v1/websites/, not at /.
+    """
+    import ast
+
+    own: dict[tuple[str, str], str] = {}
+    mounts: dict[tuple[str, str], tuple[tuple[str, str], str]] = {}
+    for path, text in repo.iter(".py"):
+        if "APIRouter" not in text and "Blueprint" not in text and "include_router" not in text:
+            if "register_blueprint" not in text:
+                continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        names: dict[str, tuple[str, str]] = {}  # local name -> (file, variable) or (file, "")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                mod_file = _module_file(repo, path, node.module, node.level)
+                for a in node.names:
+                    local = a.asname or a.name
+                    sub = _module_file(
+                        repo, path, ((node.module or "") + "." + a.name).lstrip("."), node.level
+                    )
+                    if sub:
+                        names[local] = (sub, "")
+                    elif mod_file:
+                        names[local] = (mod_file, a.name)
+            elif isinstance(node, ast.Import):
+                for a in node.names:
+                    f = _module_file(repo, path, a.name, 0)
+                    if f and a.asname:
+                        names[a.asname] = (f, "")
+            elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+                func = node.value.func
+                fname = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+                if fname in ROUTER_CALLS:
+                    for t in node.targets:
+                        if isinstance(t, ast.Name):
+                            own[(path, t.id)] = _kwarg(node.value, ROUTER_CALLS[fname]) or ""
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in MOUNT_CALLS
+                and isinstance(node.func.value, ast.Name)
+                and node.args
+            ):
+                continue
+            arg, parent = node.args[0], (path, node.func.value.id)
+            if isinstance(arg, ast.Name):
+                child = names.get(arg.id, (path, arg.id))
+            elif isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name):
+                mod = names.get(arg.value.id)
+                child = (mod[0], arg.attr) if mod and not mod[1] else None
+            else:
+                child = None
+            if child and child[1]:
+                mounts.setdefault(child, (parent, _kwarg(node, MOUNT_CALLS[node.func.attr]) or ""))
+
+    def full(key: tuple[str, str], seen: frozenset = frozenset()) -> str:
+        prefix = own.get(key, "")
+        if key in mounts and key not in seen:
+            parent, at = mounts[key]
+            prefix = full(parent, seen | {key}) + at.rstrip("/") + prefix
+        return prefix.rstrip("/") if prefix != "/" else ""
+
+    return {k: full(k) for k in set(own) | set(mounts) if full(k)}
+
+
+def _join(prefix: str, path: str) -> str:
+    if not prefix:
+        return path
+    return prefix + (path if path.startswith("/") else "/" + path) if path else prefix
+
+
 def extract_routes(repo: Repo) -> list[Route]:
     routes: list[Route] = []
     is_next = any('"next"' in repo.files[p] for p in repo.find("package.json"))
@@ -161,6 +275,7 @@ def extract_routes(repo: Repo) -> list[Route]:
                 )
             )
 
+    prefixes = python_route_prefixes(repo)
     for path, text in repo.iter(".py"):
         router_auth = re.search(r"APIRouter\([^)]*dependencies\s*=\s*\[[^\]]*\]", text)
         for m in PY_DECORATOR.finditer(text):
@@ -181,26 +296,32 @@ def extract_routes(repo: Repo) -> list[Route]:
             auth = auth or re.search(
                 r"@(login_required|jwt_required|auth_required|requires_auth)\w*", around
             )
-            meth = m.group("m").upper()
-            if meth in ("ROUTE", "API_ROUTE"):
-                methods = re.search(r"methods\s*=\s*\[([^\]]+)\]", m.group("rest"))
-                meth = (
-                    methods.group(1).replace("'", "").replace('"', "").split(",")[0].strip().upper()
-                    if methods
-                    else "GET"
-                )
+            meths = [m.group("m").upper()]
+            if meths[0] in ("ROUTE", "API_ROUTE"):
+                listed = re.search(r"methods\s*=\s*[\[(]([^\])]+)[\])]", m.group("rest"))
+                meths = (
+                    [
+                        x.strip().upper()
+                        for x in listed.group(1).replace("'", "").replace('"', "").split(",")
+                        if x.strip() and x.strip().upper() not in ("HEAD", "OPTIONS")
+                    ]
+                    if listed
+                    else ["GET"]
+                ) or ["GET"]
             framework = "flask" if m.group("m") == "route" else "fastapi"
-            routes.append(
-                Route(
-                    meth,
-                    m.group("path"),
-                    path,
-                    line_of(text, m.start()),
-                    framework,
-                    bool(auth),
-                    auth.group(0) if auth else None,
+            url = _join(prefixes.get((path, m.group("obj")), ""), m.group("path"))
+            for meth in dict.fromkeys(meths):
+                routes.append(
+                    Route(
+                        meth,
+                        url,
+                        path,
+                        line_of(text, m.start()),
+                        framework,
+                        bool(auth),
+                        auth.group(0) if auth else None,
+                    )
                 )
-            )
     return routes
 
 

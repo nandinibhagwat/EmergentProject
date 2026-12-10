@@ -30,6 +30,17 @@ export type GatePolicy = {
   block_on_new_high: boolean;
   block_on_regression: boolean;
 };
+export type AgentDecision = {
+  id: number;
+  stage: "triage" | "importance" | "link" | "fix";
+  item: string;
+  title: string;
+  summary: string;
+  model: string | null;
+  prompt_hash: string;
+  user_verdict: "accept" | "reject" | null;
+  user_note: string | null;
+};
 export type ScanStatus = "queued" | "running" | "done" | "failed";
 export type Scan = {
   id: string;
@@ -108,6 +119,7 @@ export type AgentRun = {
   features_error?: string | null;
   links_error?: string | null;
   fixes_rejected?: { title: string; why: string; history?: string[] }[];
+  decisions_logged?: number;
   seconds?: number;
   turns?: number;
   input_tokens?: number;
@@ -252,6 +264,9 @@ export const api = {
     request<LabelPair>("GET", `/scans/${scanId}/label-pair${skip.length ? `?skip=${encodeURIComponent(skip.join(","))}` : ""}`),
   addLabel: (scanId: string, feature_a: string, feature_b: string, winner: string) =>
     request<{ labels: number }>("POST", `/scans/${scanId}/labels`, { feature_a, feature_b, winner }),
+  decisions: (scanId: string) => request<AgentDecision[]>("GET", `/scans/${scanId}/decisions`),
+  judgeDecision: (scanId: string, id: number, verdict: "accept" | "reject" | null, note?: string) =>
+    request<AgentDecision>("PUT", `/scans/${scanId}/decisions/${id}`, { verdict, note: note ?? null }),
   tokens: (projectId: string) => request<Token[]>("GET", `/projects/${projectId}/tokens`),
   createToken: (projectId: string, name: string) =>
     request<Token & { token: string }>("POST", `/projects/${projectId}/tokens`, { name }),

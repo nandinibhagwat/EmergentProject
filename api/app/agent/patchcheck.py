@@ -5,7 +5,11 @@ A patch is refused when it:
   parser), when the original file parsed;
 - adds names Python cannot resolve, or imports nothing uses (pyflakes);
 - leaves the author's working notes in comments ("wait, we need ...");
-- adds a function that nothing calls.
+- adds a function that nothing calls;
+- changes what an existing call receives: a value the old code passed becomes a
+  fixed literal (`get_links(html, current_url)` -> `get_links(html, "")`), or is
+  dropped. A refactor must pass the same values; this is how a "simpler" function
+  that quietly stopped working is caught.
 
 Nothing is executed: Python is only compiled to a syntax tree, JavaScript only parsed.
 """
@@ -13,7 +17,7 @@ Nothing is executed: Python is only compiled to a syntax tree, JavaScript only p
 import ast
 import difflib
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from functools import cache
 
 from app.analysis.repo import Repo
@@ -173,4 +177,154 @@ def check_patch(repo: Repo, changed: dict[str, str]) -> list[str]:
                     f"{path}: the new function {name} is never called; call it where the old "
                     "code was (and delete the old copy), or remove it."
                 )
+    return problems
+
+
+# --- behaviour: calls must keep receiving the same values -------------------------
+
+JS_LITERAL = {"string", "number", "null", "undefined", "true", "false"}
+
+
+def _py_literal(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, ast.List | ast.Tuple | ast.Set):
+        return not node.elts
+    if isinstance(node, ast.Dict):
+        return not node.keys
+    return False
+
+
+def _py_calls(text: str) -> dict[str, list[dict]] | None:
+    """Calls by callee (last name part): slot -> (source, is a fixed literal)."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    calls: dict[str, list[dict]] = defaultdict(list)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if any(isinstance(a, ast.Starred) for a in node.args) or any(
+            k.arg is None for k in node.keywords
+        ):
+            continue  # *args / **kwargs: the slots cannot be compared
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+        if not name:
+            continue
+        slots = {i: (ast.unparse(a), _py_literal(a)) for i, a in enumerate(node.args)}
+        slots.update({k.arg: (ast.unparse(k.value), _py_literal(k.value)) for k in node.keywords})
+        calls[name].append({"text": ast.unparse(node), "slots": slots})
+    return calls
+
+
+def _js_literal(node) -> bool:
+    if node.type in JS_LITERAL:
+        return True
+    if node.type == "identifier" and node.text == b"undefined":
+        return True
+    if node.type == "template_string":
+        return not any(c.type == "template_substitution" for c in node.children)
+    if node.type in ("array", "object"):
+        return node.named_child_count == 0
+    return False
+
+
+def _js_calls(path: str, text: str) -> dict[str, list[dict]] | None:
+    ext = "." + path.rsplit(".", 1)[-1].lower()
+    parser = _ts_parser(ext)
+    if parser is None:
+        return None
+    root = parser.parse(text.encode("utf-8")).root_node
+    if root.has_error:
+        return None
+    calls: dict[str, list[dict]] = defaultdict(list)
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        stack.extend(node.children)
+        if node.type != "call_expression":
+            continue
+        func = node.child_by_field_name("function")
+        args = node.child_by_field_name("arguments")
+        if func is None or args is None or args.type != "arguments":
+            continue
+        if func.type == "member_expression":
+            prop = func.child_by_field_name("property")
+            name = prop.text.decode() if prop is not None else None
+        elif func.type == "identifier":
+            name = func.text.decode()
+        else:
+            name = None
+        values = [c for c in args.named_children if c.type != "comment"]
+        if not name or any(c.type == "spread_element" for c in values):
+            continue
+        slots = {i: (c.text.decode(), _js_literal(c)) for i, c in enumerate(values)}
+        calls[name].append({"text": node.text.decode(), "slots": slots})
+    return calls
+
+
+def _calls(path: str, text: str) -> dict[str, list[dict]] | None:
+    lower = path.lower()
+    if lower.endswith(".py"):
+        return _py_calls(text)
+    if lower.endswith(JS_EXT + TS_EXT + TSX_EXT):
+        return _js_calls(path, text)
+    return None
+
+
+def _slot_name(slot) -> str:
+    return f"argument {slot + 1}" if isinstance(slot, int) else f"`{slot}=`"
+
+
+def behaviour_problems(repo: Repo, changed: dict[str, str]) -> list[str]:
+    """Calls whose arguments the change altered in a way that changes what the code does.
+
+    For every call to a function the old code also called, a value the old code always
+    passed as an expression (a variable, an attribute, another call) must not become a
+    fixed literal, and must not be dropped. Literals may be replaced or removed (taking out
+    a hard-coded default is how secrets are fixed), and calls to new helpers are free.
+    """
+    problems: list[str] = []
+    for path, new in changed.items():
+        old = repo.files.get(path, "")
+        before, after = _calls(path, old), _calls(path, new)
+        if not before or after is None:
+            continue
+        old_texts = {c["text"] for cs in before.values() for c in cs}
+        for name, new_calls in sorted(after.items()):
+            old_calls = before.get(name)
+            if not old_calls:
+                continue
+            for call in new_calls:
+                if call["text"] in old_texts:
+                    continue  # unchanged call
+                issues = []
+                common = set.intersection(*(set(c["slots"]) for c in old_calls))
+                for slot in sorted(common, key=str):
+                    olds = [c["slots"][slot] for c in old_calls]
+                    if any(lit for _, lit in olds):
+                        continue  # the old code already passed a fixed value here
+                    was = olds[0][0]
+                    if slot not in call["slots"]:
+                        issues.append(f"{_slot_name(slot)} (`{was[:60]}`) is no longer passed")
+                    elif call["slots"][slot][1]:
+                        now = call["slots"][slot][0]
+                        issues.append(
+                            f"{_slot_name(slot)} changed from `{was[:60]}` to the fixed value "
+                            f"`{now[:40]}`"
+                        )
+                if issues:
+                    example = next(
+                        (c["text"] for c in old_calls if c["text"] not in {call["text"]}), ""
+                    )
+                    problems.append(
+                        f"{path}: the change alters what the code does: `{call['text'][:100]}` "
+                        f"({'; '.join(issues)}). The old code called "
+                        f"`{example[:100]}`. Pass the same values (give a new helper a "
+                        "parameter for them) so the feature keeps working."
+                    )
+                    if len(problems) >= 3:
+                        return problems
     return problems

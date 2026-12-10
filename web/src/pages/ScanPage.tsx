@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type AgentFix, type Feature, type Finding, type LabelPair, type Report, type ScanDetail, type Severity } from "../api";
+import { api, type AgentDecision, type AgentFix, type Feature, type Finding, type LabelPair, type Report, type ScanDetail, type Severity } from "../api";
 import { Link } from "../router";
 import { ago, Grade, ScoreCard, Sev, Status, Tabs } from "../ui";
 import FeatureGraph from "./FeatureGraph";
 import { EffortBadge, FindingItem } from "./FindingItem";
 import Overview from "./Overview";
 
-type TabKey = "overview" | "plan" | "features" | "findings" | "deploy" | "live" | "changes" | "teach";
+type TabKey = "overview" | "plan" | "features" | "findings" | "deploy" | "live" | "changes" | "teach" | "review";
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
 
 export default function ScanPage({ id }: { id: string }) {
@@ -76,6 +76,7 @@ export default function ScanPage({ id }: { id: string }) {
   if (r.live) tabs.push(["live", "Live checks"]);
   if (diff) tabs.push(["changes", "Changes"]);
   if (r.features.length >= 2) tabs.push(["teach", "Teach Shipgate"]);
+  if (r.agent?.decisions_logged) tabs.push(["review", `Review the AI agent (${r.agent.decisions_logged})`]);
 
   return (
     <>
@@ -136,6 +137,7 @@ export default function ScanPage({ id }: { id: string }) {
       {tab === "live" && r.live && <Live report={r} />}
       {tab === "changes" && diff && <Changes diff={diff} />}
       {tab === "teach" && <Teach scanId={scan.id} />}
+      {tab === "review" && <ReviewAgent scanId={scan.id} />}
       </div>
       <div className="print-only">
         <Overview report={r} />
@@ -162,7 +164,7 @@ function AgentFixes({ fixes, rejected }: { fixes: AgentFix[]; rejected: { title:
   return (
     <section className="card agent-fixes">
       <h2>Fixes written by the AI agent</h2>
-      <p className="muted small">Each change was checked (syntax, undefined names, unused functions, leftover notes), applied to a copy of your code, and the scanner ran again. Nothing was changed in your repository.</p>
+      <p className="muted small">Each change was checked (syntax, undefined names, unused functions, leftover notes, and that every existing call still gets the same values), applied to a copy of your code, and the scanner ran again. The code was checked, not run, and nothing was changed in your repository.</p>
       {rejected.length > 0 && (
         <ul className="small plain">
           {rejected.map((r) => (
@@ -509,6 +511,68 @@ function Teach({ scanId }: { scanId: string }) {
           )}
         </div>
       )}
+    </section>
+  );
+}
+
+const STAGE_NAMES: Record<AgentDecision["stage"], string> = {
+  triage: "Checking findings",
+  importance: "Feature importance",
+  link: "What breaks together",
+  fix: "Fixes",
+};
+
+function ReviewAgent({ scanId }: { scanId: string }) {
+  const [rows, setRows] = useState<AgentDecision[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api.decisions(scanId).then(setRows).catch((e) => setError(e.message));
+  }, [scanId]);
+  async function judge(d: AgentDecision, verdict: "accept" | "reject") {
+    const next = d.user_verdict === verdict ? null : verdict;
+    let note: string | undefined;
+    if (next === "reject") note = window.prompt("What is wrong with it? (optional)") ?? undefined;
+    try {
+      const saved = await api.judgeDecision(scanId, d.id, next, note);
+      setRows((rs) => rs && rs.map((r) => (r.id === d.id ? saved : r)));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+  if (error) return <section className="card"><p className="error">{error}</p></section>;
+  if (!rows) return <section className="card"><p className="muted">Loading…</p></section>;
+  const judged = rows.filter((r) => r.user_verdict).length;
+  return (
+    <section className="card">
+      <h2>Was the AI agent right?</h2>
+      <p className="muted small">
+        Every decision the agent made in this scan is kept with the code it was shown (secrets masked). Mark each one
+        right or wrong: these answers become the training set for fine-tuning the agent. {judged} of {rows.length} judged.
+      </p>
+      {(Object.keys(STAGE_NAMES) as AgentDecision["stage"][]).map((stage) => {
+        const own = rows.filter((r) => r.stage === stage);
+        if (own.length === 0) return null;
+        return (
+          <div key={stage}>
+            <h3>{STAGE_NAMES[stage]}</h3>
+            <ul className="plain decisions">
+              {own.map((d) => (
+                <li key={d.id} className="decision">
+                  <div>
+                    <b>{d.title}</b>
+                    <p className="muted small">{d.summary}</p>
+                    {d.user_note && <p className="small">Your note: {d.user_note}</p>}
+                  </div>
+                  <div className="nowrap">
+                    <button className={d.user_verdict === "accept" ? "primary" : ""} aria-pressed={d.user_verdict === "accept"} onClick={() => judge(d, "accept")}>Right</button>{" "}
+                    <button className={d.user_verdict === "reject" ? "primary wrong" : ""} aria-pressed={d.user_verdict === "reject"} onClick={() => judge(d, "reject")}>Wrong</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
     </section>
   );
 }

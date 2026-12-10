@@ -537,3 +537,8 @@ pre.diff { background: #fbfbfd; border: 1px solid rgba(0, 0, 0, 0.08); border-ra
 pre.diff .add { background: #e6f6ea; color: #14532d; display: inline-block; min-width: 100%; }
 pre.diff .del { background: #fdecec; color: #7f1d1d; display: inline-block; min-width: 100%; }
 pre.diff .hunk { color: #6e6e73; }
+
+/* --- reviewing the AI agent's decisions --- */
+.decisions .decision { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; padding: 0.7rem 0; border-top: 1px solid var(--line); }
+.decisions .decision p { margin: 0.2rem 0 0; }
+button.primary.wrong { background: var(--bad); border-color: var(--bad); }

@@ -23,11 +23,14 @@ from app.agent.loop import (
     run_loop,
     scanned_app,
 )
-from app.agent.patchcheck import check_patch
+from app.agent.patchcheck import behaviour_problems, check_patch
 from app.analysis.model import Finding
 from app.analysis.repo import Repo
 
 MAX_ATTEMPTS = 2
+BEHAVIOUR_NOTE = (
+    "Every call the old code made still gets the same values. The code was checked, not run."
+)
 
 SYSTEM = f"""You are the fix engineer. You get the most important issues found in the app. \
 For each one:
@@ -53,13 +56,21 @@ other line of that file: comments and other settings stay exactly as they are.
 - Lines shown with [masked] hide a value: copy such a line unchanged or leave it out of \
 the edit. Never move [masked] to another line or write it as new text.
 - Only change what the issue needs; do not rename or reformat unrelated code.
+- A refactor must not change what the code does. Every call keeps receiving the same \
+values (when you move code into a helper, pass the values it needs as parameters; \
+never replace a variable with "" or None), error handling catches the same errors as \
+before, and log and error messages keep the details they had.
+- Update or remove comments that describe the code you changed, so none is left \
+describing the old code (for example "hard-coded key" above a line that now reads \
+an environment variable).
 - For a complex function, the issue gives the complexity limit and how it is counted. \
 Aim well below the limit, and keep each new helper below it too; the re-scan tells \
 you the measured number.
 
 3. The tool checks the code (syntax, undefined names, unused functions, leftover \
-notes), applies your edits to a copy and re-runs the scanner. If it rejects the \
-change, read its note and try once more. A rejected change is never shown to the user.
+notes, calls whose arguments changed), applies your edits to a copy and re-runs \
+the scanner. If it rejects the change, read its note and try once more. A rejected \
+change is never shown to the user.
 
 When every issue has a fix (or you have explained in one sentence why one cannot be \
 fixed in code), reply with one sentence and stop. {UNTRUSTED}"""
@@ -456,6 +467,7 @@ def run_fixes(
             )
         problems = (
             check_patch(repo, changed)
+            + behaviour_problems(repo, changed)
             + env_template_problems(repo, changed)
             + scope_problems(repo, changed, findings[iid])
         )
@@ -474,6 +486,8 @@ def run_fixes(
             )
         result.rejected.pop(iid, None)
         verified, note = verify(repo, changed, findings[iid])
+        if verified is not False:
+            note += " " + BEHAVIOUR_NOTE
         follow_up = _follow_up(findings[iid]) if verified is not False else None
         history[iid].append(note)
         result.fixes[iid] = {

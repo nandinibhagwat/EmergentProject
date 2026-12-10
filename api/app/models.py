@@ -118,3 +118,22 @@ class ImportanceLabel(Base):
     signals: Mapped[dict] = mapped_column(JSONB)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AgentDecision(Base):
+    __tablename__ = "agent_decisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[UUID] = mapped_column(ForeignKey("teams.id"))
+    scan_id: Mapped[UUID] = mapped_column(ForeignKey("scans.id"))
+    stage: Mapped[str] = mapped_column(String(16))
+    item: Mapped[str] = mapped_column(String(200))
+    input: Mapped[dict] = mapped_column(JSONB)
+    output: Mapped[dict] = mapped_column(JSONB)
+    model: Mapped[str | None] = mapped_column(String(80))
+    prompt_hash: Mapped[str] = mapped_column(String(32))
+    user_verdict: Mapped[str | None] = mapped_column(String(8))
+    user_note: Mapped[str | None] = mapped_column(String(500))
+    user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    judged_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

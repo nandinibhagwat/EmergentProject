@@ -85,10 +85,7 @@ def build_report(
             cited = ", ".join(f"{e['file']}:{e['line']}" for e in judged["evidence"])
             why = judged["reason"] + (f" ({cited})" if cited else "")
             if judged.get("rank"):
-                why += (
-                    f" Ranked {judged['rank']} of {judged['of']}, with {judged['points']:g} of"
-                    f" the app's 100 importance points."
-                )
+                why += f" Ranked {judged['rank']} of {judged['of']}."
             imp.reasons = [why] + imp.reasons
             imp.agent = {
                 k: judged.get(k) for k in ("handles", "reach", "rank", "of", "points", "evidence")

@@ -64,11 +64,21 @@ def _routes(report: dict) -> dict[tuple[str, str], dict]:
     return {(r["method"], r["path"]): r for r in report.get("routes", [])}
 
 
+def _is_api(known: dict, method: str, path: str) -> bool:
+    """An API route (JSON in, status codes out), as opposed to a page or a page's form."""
+    if path.startswith("/api") or "/api/" in path:
+        return True
+    info = known.get((method, path)) or known.get(("ANY", path))
+    return bool(info) and info.get("kind") == "api"
+
+
 def playwright_suite(report: dict, base_url: str | None) -> str:
     lines = [HEADER % _safe(base_url or "http://localhost:3000")]
     known = _routes(report)
     all_routes = [label.partition(" ") for f in report.get("features", []) for label in f["routes"]]
     logins = [p for m, _, p in all_routes if m in ("POST", "ANY") and LOGIN.search(p)]
+    # Sign in through the API when the app has one; a page's form login may redirect.
+    logins.sort(key=lambda p: not _is_api(known, "POST", p))
     login_path = logins[0] if logins else None
     if login_path:
         lines.append(f"const LOGIN_PATH = {_safe(login_path)};")
@@ -82,7 +92,7 @@ def playwright_suite(report: dict, base_url: str | None) -> str:
                 skipped.append(label)
                 continue
             route = (method, path)
-            is_api = path.startswith("/api") or known.get(route, {}).get("kind") == "api"
+            is_api = _is_api(known, method, path)
             if method in WRITE:
                 if route not in writes:
                     writes.append(route)
@@ -112,15 +122,39 @@ def playwright_suite(report: dict, base_url: str | None) -> str:
             ]
         for method, path in writes:
             call = "delete" if method == "DELETE" else method.lower()
+            api = _is_api(known, method, path)
+            info = known.get((method, path), {})
             if path == login_path:
                 lines += _login_tests(path)
-            elif SIGNUP.search(path):
+            elif LOGIN.search(path) or SIGNUP.search(path):
+                # Sign-in and sign-up are open to everyone: an empty form must be turned away
+                # with a 4xx (an API) or at least not crash (a page may redisplay the form).
+                what = "sign-in" if LOGIN.search(path) else "sign-up"
                 lines += [
-                    f"  test({_safe(method + ' ' + path + ' rejects an empty sign-up')}, "
+                    f"  test({_safe(method + ' ' + path + ' rejects an empty ' + what)}, "
                     "async ({ request }) => {",
                     f"    const res = await request.{call}(BASE_URL + {_safe(path)}, {{ data: {{}} }});",
-                    "    expect(res.status()).toBeGreaterThanOrEqual(400);",
+                ]
+                if api:
+                    lines.append("    expect(res.status()).toBeGreaterThanOrEqual(400);")
+                lines += ["    expect(res.status()).toBeLessThan(500);", "  });"]
+            elif not api and not info.get("has_auth"):
+                # A form on a page with no login check in the code: it is meant to be public.
+                lines += [
+                    f"  test({_safe(method + ' ' + path + ' handles an empty form')}, "
+                    "async ({ request }) => {",
+                    f"    const res = await request.{call}(BASE_URL + {_safe(path)}, {{ data: {{}} }});",
                     "    expect(res.status()).toBeLessThan(500);",
+                    "  });",
+                ]
+            elif not api:
+                # A page that requires a login sends a visitor to the login page.
+                lines += [
+                    f"  test({_safe(method + ' ' + path + ' refuses a caller who is not signed in')}, "
+                    "async ({ request }) => {",
+                    f"    const res = await request.{call}(BASE_URL + {_safe(path)}, "
+                    "{ data: {}, maxRedirects: 0 });",
+                    "    expect([301, 302, 303, 307, 308, 401, 403]).toContain(res.status());",
                     "  });",
                 ]
             elif PUBLIC_WRITE.search(path):

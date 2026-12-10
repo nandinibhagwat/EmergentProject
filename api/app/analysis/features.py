@@ -427,6 +427,12 @@ def assign_findings(graph: FeatureGraph, findings: list, repo: Repo) -> None:
             continue
         if len(owners) == 1:
             f.feature = owners[0]
+            continue
+        user = _feature_calling(graph, owners, repo, f.file, f.line or 0)
+        if user:
+            # A helper module several features import (validation.js): the finding belongs
+            # to the feature whose route handlers actually call the code at that line.
+            f.feature = user
         elif owners:
             # Shared file: pick the feature whose route is defined closest above the line.
             lines = repo.files.get(f.file, "").splitlines()
@@ -438,3 +444,77 @@ def assign_findings(graph: FeatureGraph, findings: list, repo: Repo) -> None:
                         if path in ln and best_line < i <= (f.line or 0):
                             best, best_line = key, i
             f.feature = best or owners[0]
+
+
+DEF_LINE = re.compile(
+    r"^[ \t]*(?:async\s+)?def\s+(\w+)\s*\("
+    r"|^[ \t]*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\("
+    r"|^[ \t]*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s+)?"
+    r"(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)",
+    re.M,
+)
+
+
+def _functions(text: str) -> list[tuple[str, int, int]]:
+    """(name, start offset, end offset) of each function, ending where the next begins."""
+    found = [(m.group(1) or m.group(2) or m.group(3), m.start()) for m in DEF_LINE.finditer(text)]
+    return [
+        (name, start, found[i + 1][1] if i + 1 < len(found) else len(text))
+        for i, (name, start) in enumerate(found)
+    ]
+
+
+def _names_leading_to(text: str, line: int) -> set[str]:
+    """The function around `line` and every function in the same file that calls it."""
+    offset = sum(len(x) + 1 for x in text.splitlines()[: max(line - 1, 0)])
+    funcs = _functions(text)
+    here = [name for name, start, end in funcs if start <= offset < end]
+    if not here:
+        return set()
+    names = {here[0]}
+    for _ in range(5):
+        more = {
+            name
+            for name, start, end in funcs
+            if name not in names
+            and any(re.search(rf"\b{re.escape(n)}\b", text[start:end]) for n in names)
+        }
+        if not more:
+            break
+        names |= more
+    return names
+
+
+def _feature_calling(
+    graph: "FeatureGraph", owners: list[str], repo: Repo, file: str, line: int
+) -> str | None:
+    """The one owner whose route handlers call the function at file:line, if exactly one."""
+    if any(file in graph.features[k].entry_files for k in owners):
+        return None  # the routes themselves are in this file: handled by line position
+    names = _names_leading_to(repo.files.get(file, ""), line)
+    if not names:
+        return None
+    pattern = re.compile(r"\b(" + "|".join(re.escape(n) for n in names) + r")\b")
+    users = []
+    for key in owners:
+        feat = graph.features[key]
+        paths = [label.split(" ", 1)[1] for label in feat.routes if " " in label]
+        for entry in feat.entry_files:
+            text = repo.files.get(entry, "")
+            for m in re.finditer(r"""['"`]([^'"`\n]+)['"`]""", text):
+                if m.group(1) not in paths:
+                    continue
+                handler = text[m.start() : m.start() + 3000]
+                nxt = EXPRESS_OR_DECORATOR.search(handler, 1)
+                if pattern.search(handler[: nxt.start()] if nxt else handler):
+                    users.append(key)
+                    break
+            if key in users:
+                break
+    return users[0] if len(users) == 1 else None
+
+
+EXPRESS_OR_DECORATOR = re.compile(
+    r"\n[ \t]*(?:@\w+\.(?:get|post|put|patch|delete|route|api_route)\b|"
+    r"(?:app|router|server|api|\w+Router)\s*\.\s*(?:get|post|put|patch|delete|all)\s*\()"
+)

@@ -1,5 +1,7 @@
 """Scans end to end: queue, worker, report, diff, gate, CI tokens, labels, live checks."""
 
+import json
+
 import httpx
 from sqlalchemy import text
 
@@ -317,3 +319,66 @@ def test_project_list_shows_latest_scan(signed_up):
     drain(leaky_app)
     latest = c.get(f"/api/teams/{_team(c)}/projects").json()[0]["latest_scan"]
     assert latest["status"] == "done" and latest["grade"] == "F" and latest["verdict"] == "block"
+
+
+def test_agent_decisions_are_stored_and_judged(signed_up, monkeypatch):
+    import app.agent.decisions as decisions
+
+    rows = [
+        {
+            "stage": "triage",
+            "item": "fp-1",
+            "input": {"title": "SQL built from strings", "file": "app/db.py", "line": 3},
+            "output": {"verdict": "dismiss", "reason": "Fixed column list."},
+            "model": "gemini-3.5-flash-lite",
+            "prompt_hash": "abc",
+        },
+        {
+            "stage": "fix",
+            "item": "fp-2",
+            "input": {"title": "Secret in code", "file": "app/a.py", "line": 1},
+            "output": {"summary": "Read it from the env.", "verified": True},
+            "model": "gemini-3.5-flash-lite",
+            "prompt_hash": "def",
+        },
+    ]
+    monkeypatch.setattr(decisions, "collect", lambda report, repo: rows)
+    c, _ = signed_up()
+    p = _project(c)
+    scan_id = c.post(f"/api/projects/{p['id']}/scans", json={}).json()["id"]
+    drain(leaky_app)
+    assert c.get(f"/api/scans/{scan_id}").json()["report"]["agent"]["decisions_logged"] == 2
+
+    got = c.get(f"/api/scans/{scan_id}/decisions").json()
+    assert [d["stage"] for d in got] == ["triage", "fix"]
+    assert got[0]["title"] == "SQL built from strings (app/db.py:3)"
+    assert got[0]["summary"].startswith("Dismissed: Fixed column list.")
+    assert got[1]["summary"] == "Read it from the env. (proven)"
+
+    r = c.put(
+        f"/api/scans/{scan_id}/decisions/{got[0]['id']}",
+        json={"verdict": "reject", "note": "The columns come from the request."},
+    )
+    assert r.status_code == 200 and r.json()["user_verdict"] == "reject"
+    assert (
+        c.put(
+            f"/api/scans/{scan_id}/decisions/{got[1]['id']}", json={"verdict": "maybe"}
+        ).status_code
+        == 422
+    )
+
+    export = c.get(f"/api/teams/{_team(c)}/decisions.jsonl")
+    assert export.status_code == 200
+    lines = [json.loads(x) for x in export.text.splitlines()]
+    assert len(lines) == 1 and lines[0]["user_verdict"] == "reject"
+    assert lines[0]["input"]["file"] == "app/db.py" and lines[0]["output"]["verdict"] == "dismiss"
+    assert (
+        len(c.get(f"/api/teams/{_team(c)}/decisions.jsonl?judged_only=false").text.splitlines())
+        == 2
+    )
+
+    # Another team cannot see or judge them.
+    other, _ = signed_up()
+    assert other.get(f"/api/scans/{scan_id}/decisions").status_code == 404
+    r = other.put(f"/api/scans/{scan_id}/decisions/{got[1]['id']}", json={"verdict": "accept"})
+    assert r.status_code == 404

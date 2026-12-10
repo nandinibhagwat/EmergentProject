@@ -6,6 +6,7 @@ from uuid import UUID
 
 import httpx
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.agent.runner import make_runner
 from app.analysis.live import run_live_checks
@@ -13,7 +14,7 @@ from app.analysis.repo import RepoTooLargeError
 from app.analysis.report import build_report, compare, gate_verdict
 from app.config import get_settings
 from app.db import session_for
-from app.models import Project, Scan
+from app.models import AgentDecision, Project, Scan
 from app.scans.github import FetchError, fetch_repo
 
 log = logging.getLogger("shipgate.scan")
@@ -82,6 +83,7 @@ def run_scan(
             diff = compare(previous, report)
             verdict = gate_verdict(report, diff, policy)
             report["verdict"] = verdict
+            decisions = _decisions(report, repo)
             s = report["scores"]
             db.execute(
                 update(Scan)
@@ -101,11 +103,42 @@ def run_scan(
                     diff=diff,
                 )
             )
+            _store_decisions(db, scan_id, decisions)
     except (FetchError, RepoTooLargeError) as exc:
         _fail(scan_id, actor, str(exc))
     except Exception:
         log.exception("scan %s failed", scan_id)
         _fail(scan_id, actor, "Internal error while scanning")
+
+
+def _decisions(report: dict, repo) -> list[dict]:
+    """The scan's agent decisions; noted in the report so the page can show the count."""
+    from app.agent.decisions import collect
+
+    try:
+        rows = collect(report, repo)
+    except Exception:
+        log.exception("could not collect the agent decisions")
+        return []
+    if rows:
+        report["agent"]["decisions_logged"] = len(rows)
+    return rows
+
+
+def _store_decisions(db, scan_id: UUID, rows: list[dict]) -> None:
+    """Keep every agent decision for the fine-tuning set. A failure here never fails the scan."""
+    if not rows:
+        return
+    try:
+        team_id = db.scalar(select(Scan.team_id).where(Scan.id == scan_id))
+        with db.begin_nested():
+            db.execute(
+                pg_insert(AgentDecision)
+                .values([{**r, "team_id": team_id, "scan_id": scan_id} for r in rows])
+                .on_conflict_do_nothing(index_elements=["scan_id", "stage", "item"])
+            )
+    except Exception:
+        log.exception("could not store the agent decisions of scan %s", scan_id)
 
 
 def _fail(scan_id: UUID, actor: UUID, message: str) -> None:

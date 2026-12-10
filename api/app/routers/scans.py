@@ -16,11 +16,12 @@ from app.analysis.live import VERIFY_PATH, verify_ownership
 from app.config import get_settings
 from app.db import session_for
 from app.deps import user_db
-from app.models import AuditEvent, ImportanceLabel, Project, ProjectToken, Scan
+from app.models import AgentDecision, AuditEvent, ImportanceLabel, Project, ProjectToken, Scan
 from app.routers.projects import PROJECT_NOT_FOUND
 from app.routers.teams import FORBIDDEN, NOT_FOUND, my_role
 from app.schemas import (
     CIScanCreate,
+    DecisionVerdict,
     GatePolicy,
     LabelCreate,
     ProjectOut,
@@ -322,6 +323,120 @@ def export_labels(team_id: UUID, db: Session = Depends(user_db)) -> list[dict]:
     return [
         {"a": r.feature_a, "b": r.feature_b, "winner": r.winner, "signals": r.signals} for r in rows
     ]
+
+
+# --- agent decisions (the fine-tuning set) ---------------------------------------
+
+
+def _decision_text(d: AgentDecision) -> tuple[str, str]:
+    """A title and a one-line summary of what the agent decided, for the review list."""
+    i, o = d.input or {}, d.output or {}
+    where = f" ({i['file']}:{i['line']})" if i.get("file") and i.get("line") else ""
+    if d.stage == "triage":
+        if o.get("verdict") == "found":
+            return (
+                f"{o.get('title', 'New issue')}{where}",
+                f"Found by the agent: {o.get('detail') or ''}",
+            )
+        verdict = {"confirm": "Confirmed", "downgrade": "Downgraded", "dismiss": "Dismissed"}.get(
+            o.get("verdict", ""), o.get("verdict", "")
+        )
+        sev = (
+            f" to {o['severity']}" if o.get("verdict") == "downgrade" and o.get("severity") else ""
+        )
+        return f"{i.get('title', d.item)}{where}", f"{verdict}{sev}: {o.get('reason') or ''}"
+    if d.stage == "importance":
+        return f"Importance of {i.get('name', d.item)}", (
+            f"{round(o.get('score') or 0)} / 100. {o.get('reason') or ''}"
+        )
+    if d.stage == "link":
+        pct = round(100 * (o.get("probability") or 0))
+        return f"{i.get('source')} breaks {i.get('target')}", f"{pct}%: {o.get('reason') or ''}"
+    state = {True: "proven", False: "re-scan still flags it", None: "applied"}.get(
+        o.get("verified")
+    )
+    return f"Fix: {i.get('title', d.item)}{where}", f"{o.get('summary') or ''} ({state})"
+
+
+def _decision_out(d: AgentDecision) -> dict:
+    title, summary = _decision_text(d)
+    return {
+        "id": d.id,
+        "stage": d.stage,
+        "item": d.item,
+        "title": title[:200],
+        "summary": summary[:600],
+        "model": d.model,
+        "prompt_hash": d.prompt_hash,
+        "user_verdict": d.user_verdict,
+        "user_note": d.user_note,
+    }
+
+
+@router.get("/scans/{scan_id}/decisions")
+def list_decisions(scan_id: UUID, db: Session = Depends(user_db)) -> list[dict]:
+    """The AI agent's decisions in this scan, with the team's verdict on each."""
+    if db.get(Scan, scan_id) is None:
+        raise SCAN_NOT_FOUND
+    rows = db.scalars(
+        select(AgentDecision).where(AgentDecision.scan_id == scan_id).order_by(AgentDecision.id)
+    ).all()
+    return [_decision_out(d) for d in rows]
+
+
+@router.put("/scans/{scan_id}/decisions/{decision_id}")
+def judge_decision(
+    scan_id: UUID,
+    decision_id: int,
+    body: DecisionVerdict,
+    request: Request,
+    db: Session = Depends(user_db),
+) -> dict:
+    """Mark one agent decision as right (accept) or wrong (reject); null clears the mark."""
+    d = db.get(AgentDecision, decision_id)
+    if d is None or d.scan_id != scan_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Decision not found")
+    d.user_verdict = body.verdict
+    d.user_note = (body.note or "").strip() or None if body.verdict else None
+    d.user_id = request.state.user.id if body.verdict else None
+    d.judged_at = datetime.now(UTC) if body.verdict else None
+    db.flush()
+    return _decision_out(d)
+
+
+@router.get("/teams/{team_id}/decisions.jsonl", response_class=PlainTextResponse)
+def export_decisions(
+    team_id: UUID, judged_only: bool = True, db: Session = Depends(user_db)
+) -> PlainTextResponse:
+    """The team's agent decisions as JSON lines: what the agent saw, what it decided,
+    and the team's verdict. Secrets in the code were masked before they were stored."""
+    if my_role(db, team_id) is None:
+        raise NOT_FOUND
+    _require_admin(db, team_id)
+    query = select(AgentDecision).where(AgentDecision.team_id == team_id)
+    if judged_only:
+        query = query.where(AgentDecision.user_verdict.is_not(None))
+    rows = db.scalars(query.order_by(AgentDecision.id).limit(20000)).all()
+    lines = [
+        json.dumps(
+            {
+                "scan_id": str(d.scan_id),
+                "stage": d.stage,
+                "item": d.item,
+                "model": d.model,
+                "prompt_hash": d.prompt_hash,
+                "input": d.input,
+                "output": d.output,
+                "user_verdict": d.user_verdict,
+                "user_note": d.user_note,
+            },
+            ensure_ascii=False,
+        )
+        for d in rows
+    ]
+    return PlainTextResponse(
+        "\n".join(lines) + ("\n" if lines else ""), media_type="application/x-ndjson"
+    )
 
 
 # --- CI tokens -------------------------------------------------------------------

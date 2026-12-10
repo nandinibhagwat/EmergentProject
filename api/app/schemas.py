@@ -209,3 +209,10 @@ class LabelCreate(BaseModel):
     feature_a: str = Field(max_length=80)
     feature_b: str = Field(max_length=80)
     winner: str = Field(max_length=80)
+
+
+class DecisionVerdict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["accept", "reject"] | None
+    note: str | None = Field(default=None, max_length=500)
