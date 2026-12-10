@@ -1,5 +1,6 @@
 """A scan report as a Markdown document people can attach to a ticket or a PR."""
 
+from app.agent.tradeoffs import LABELS as TRADEOFF_LABEL
 from app.analysis.text import plural
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
@@ -226,6 +227,12 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             w("")
             if x.get("follow_up"):
                 w(f"**Also do this:** {x['follow_up']}")
+                w("")
+            t = x.get("tradeoffs")
+            if t:
+                w(f"**Tradeoffs:** risk {t['risk']}, {t['size']}. Effort: {t['effort']}")
+                for item in t.get("items") or []:
+                    w(f"- {TRADEOFF_LABEL.get(item['kind'], item['kind'])}: {item['text']}")
                 w("")
             tries = x.get("history") or ([x["check"]] if x.get("check") else [])
             for n, note in enumerate(tries, 1):

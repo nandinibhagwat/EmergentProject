@@ -101,7 +101,21 @@ export type AgentFix = {
   attempts: number;
   history?: string[];
   follow_up?: string | null;
+  edits?: { file: string; find: string; replace: string }[];
+  tradeoffs?: Tradeoffs;
+  approval_key?: string;
+  applied?: AppliedFix | null;
 };
+export type TradeoffKind = "config" | "breaks" | "behaviour" | "migration" | "performance" | "compat";
+export type Tradeoffs = {
+  risk: "low" | "medium" | "high";
+  risk_by: "agent" | "check";
+  effort: string;
+  size: string;
+  items: { kind: TradeoffKind; text: string; by: "agent" | "check" }[];
+  from_agent: boolean;
+};
+export type AppliedFix = { url: string; number: number; branch: string; base: string; at: string; risk?: string | null };
 export type AgentRun = {
   enabled: boolean;
   ran?: boolean;
@@ -271,6 +285,8 @@ export const api = {
   decisions: (scanId: string) => request<AgentDecision[]>("GET", `/scans/${scanId}/decisions`),
   judgeDecision: (scanId: string, id: number, verdict: "accept" | "reject" | null, note?: string) =>
     request<AgentDecision>("PUT", `/scans/${scanId}/decisions/${id}`, { verdict, note: note ?? null }),
+  applyFix: (scanId: string, fingerprint: string, approval_key: string, github_token: string) =>
+    request<AppliedFix>("POST", `/scans/${scanId}/fixes/${encodeURIComponent(fingerprint)}/apply`, { approved: true, approval_key, github_token }),
   tokens: (projectId: string) => request<Token[]>("GET", `/projects/${projectId}/tokens`),
   createToken: (projectId: string, name: string) =>
     request<Token & { token: string }>("POST", `/projects/${projectId}/tokens`, { name }),

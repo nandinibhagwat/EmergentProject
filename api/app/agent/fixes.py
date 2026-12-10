@@ -13,6 +13,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from app.agent import tradeoffs
 from app.agent.loop import (
     MASK,
     READ_TOOLS,
@@ -76,6 +77,8 @@ notes, calls whose arguments changed), applies your edits to a copy and re-runs 
 the scanner. If it rejects the change, read its note and try once more. A rejected \
 change is never shown to the user.
 
+{tradeoffs.PROMPT}
+
 When every issue has a fix (or you have explained in one sentence why one cannot be \
 fixed in code), reply with one sentence and stop. {UNTRUSTED}"""
 
@@ -105,8 +108,9 @@ TOOLS = READ_TOOLS + [
                         "required": ["file", "find", "replace"],
                     },
                 },
+                "tradeoffs": tradeoffs.SCHEMA,
             },
-            "required": ["issue_id", "summary", "edits"],
+            "required": ["issue_id", "summary", "edits", "tradeoffs"],
         },
     },
 ]
@@ -527,7 +531,17 @@ def run_fixes(
             "attempts": attempts[iid],
             "history": list(history[iid]),
             "follow_up": follow_up,
+            # The edits as proposed (secrets stay masked), so the fix can be re-applied
+            # to the real files when a person approves it.
+            "edits": [
+                {k: str(e.get(k) or "") for k in ("file", "find", "replace")}
+                for e in args.get("edits") or []
+            ],
+            "tradeoffs": tradeoffs.build(
+                repo.files, changed, args.get("tradeoffs"), follow_up, verified
+            ),
         }
+        result.fixes[iid]["approval_key"] = tradeoffs.approval_key(result.fixes[iid])
         return note, verified is False
 
     briefs = [

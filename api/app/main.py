@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.config import get_settings
-from app.routers import auth, health, projects, scans, teams
+from app.routers import auth, fixes, health, projects, scans, teams
 from app.security.middleware import CSRFMiddleware, RateLimiter, SecurityHeadersMiddleware
 
 log = logging.getLogger("shipgate")
@@ -58,6 +58,7 @@ def create_app() -> FastAPI:
         projects.router,
         scans.router,
         scans.ci,
+        fixes.router,
     ):
         app.include_router(router)
 

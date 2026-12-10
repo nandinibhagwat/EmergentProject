@@ -634,10 +634,40 @@ table.clickable tbody tr:hover { background: var(--hover); }
 .agent-fixes .agent-fix summary { cursor: pointer; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 .tag.verified { background: var(--good-soft); color: var(--good-ink); }
 .tag.unverified { background: var(--warn-soft); color: var(--warn-ink); }
-pre.diff { background: #fbfbfd; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 10px; padding: 0.8rem; overflow-x: auto; font-size: 0.78rem; line-height: 1.45; }
-pre.diff .add { background: var(--good-soft); color: var(--good-ink); display: inline-block; min-width: 100%; }
-pre.diff .del { background: var(--bad-soft); color: var(--bad-ink); display: inline-block; min-width: 100%; }
+pre.diff { background: var(--code-bg); color: var(--ink-2); border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 10px; padding: 0.8rem; overflow-x: auto; font-size: 0.78rem; line-height: 1.45; }
+pre.diff > span { display: block; min-width: max-content; }
+pre.diff .add { background: var(--good-soft); color: var(--good-ink); }
+pre.diff .del { background: var(--bad-soft); color: var(--bad-ink); }
 pre.diff .hunk { color: #6e6e73; }
+
+/* --- fix tradeoffs and the Fix it approval --- */
+.tag.risk { text-transform: capitalize; font-weight: 600; }
+.tag.risk-low { background: var(--good-soft); color: var(--good-ink); }
+.tag.risk-medium { background: var(--warn-soft); color: var(--warn-ink); }
+.tag.risk-high { background: var(--bad-soft); color: var(--bad-ink); }
+.tag.faint { background: transparent; border: 1px solid var(--line); color: var(--muted); font-size: 0.68rem; padding: 0.05rem 0.45rem; }
+.tradeoffs { background: var(--raise); border: 1px solid var(--line-soft); border-radius: 12px; padding: 0.8rem 1rem; margin: 0.4rem 0 0.9rem; }
+.tradeoffs-head { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-bottom: 0.45rem; }
+.tradeoffs p { margin: 0.35rem 0 0; }
+.tradeoff-items { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.45rem; }
+.tradeoff { display: grid; grid-template-columns: 8.5rem 1fr auto; gap: 0.75rem; align-items: baseline; font-size: 0.9rem; color: var(--ink-2); }
+.tradeoff-kind { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.tradeoff-config .tradeoff-kind, .tradeoff-breaks .tradeoff-kind { color: var(--warn-ink); }
+.tradeoff-migration .tradeoff-kind { color: var(--info-ink); }
+.fixit-row { display: flex; gap: 0.9rem; align-items: center; flex-wrap: wrap; margin-top: 0.9rem; }
+.fixit-row button.primary:disabled { opacity: 0.4; cursor: not-allowed; }
+.fixit-done { margin-top: 0.9rem; color: var(--ink-2); }
+.approve-dialog { width: min(720px, calc(100vw - 2rem)); max-height: calc(100vh - 3rem); overflow-y: auto; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.6rem 1.75rem; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); }
+.approve-dialog::backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(3px); }
+.approve-dialog h2 { margin-top: 0; }
+.approve-dialog .ink { color: var(--ink); }
+.approve-dialog .what-happens { color: var(--ink-2); padding-left: 1.1rem; display: grid; gap: 0.3rem; margin-bottom: 1.1rem; }
+.approve-dialog .approve-diff summary { cursor: pointer; color: var(--link); font-size: 0.9rem; margin: 0.4rem 0; }
+.approve-dialog input[type="password"] { width: 100%; box-sizing: border-box; }
+.approve-check { margin: 0.4rem 0 1rem !important; align-items: flex-start !important; }
+.approve-actions { justify-content: flex-end; gap: 0.6rem; }
+.approve-actions button.primary:disabled { opacity: 0.4; cursor: not-allowed; }
+@media (max-width: 640px) { .tradeoff { grid-template-columns: 1fr; gap: 0.15rem; } }
 
 /* --- reviewing the AI agent's decisions --- */
 .decisions .decision { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; padding: 0.7rem 0; border-top: 1px solid var(--line); }

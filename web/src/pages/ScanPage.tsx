@@ -4,6 +4,7 @@ import { Link } from "../router";
 import { ago, Grade, ScoreCard, Sev, Status, Tabs } from "../ui";
 import FeatureGraph from "./FeatureGraph";
 import { EffortBadge, FindingItem } from "./FindingItem";
+import { FixIt, RiskBadge, TradeoffList } from "./FixIt";
 import Overview from "./Overview";
 
 type TabKey = "overview" | "plan" | "features" | "findings" | "deploy" | "live" | "changes" | "teach" | "review";
@@ -130,7 +131,7 @@ export default function ScanPage({ id }: { id: string }) {
       <div className="screen-only">
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {tab === "overview" && <Overview report={r} />}
-      {tab === "plan" && <FixPlan report={r} />}
+      {tab === "plan" && <FixPlan report={r} scanId={scan.id} projectId={scan.project_id} />}
       {tab === "features" && <Features report={r} />}
       {tab === "findings" && <AllFindings findings={r.findings} />}
       {tab === "deploy" && <DeployChecklist report={r} />}
@@ -160,11 +161,15 @@ const BUCKETS = [
   ["safe_to_skip", "Safe to skip for now", "Minor issues in low-importance features. Fixing them costs more than it saves today."],
 ] as const;
 
-function AgentFixes({ fixes, rejected }: { fixes: AgentFix[]; rejected: { title: string; why: string; history?: string[] }[] }) {
+function AgentFixes({ fixes, rejected, scanId, projectId }: { fixes: AgentFix[]; rejected: { title: string; why: string; history?: string[] }[]; scanId: string; projectId: string }) {
+  const [repo, setRepo] = useState<string | null>(null);
+  useEffect(() => {
+    api.project(projectId).then((p) => setRepo(p.repo_url), () => setRepo(null));
+  }, [projectId]);
   return (
     <section className="card agent-fixes">
       <h2>Fixes written by the AI agent</h2>
-      <p className="muted small">Each change was checked (syntax, undefined names, unused functions, leftover notes, and that every existing call still gets the same values), applied to a copy of your code, and the scanner ran again. The code was checked, not run, and nothing was changed in your repository.</p>
+      <p className="muted small">Each change was checked (syntax, undefined names, unused functions, leftover notes, and that every existing call still gets the same values), applied to a copy of your code, and the scanner ran again. The code was checked, not run. Nothing changes in your repository until you press Fix it and approve the tradeoffs.</p>
       {rejected.length > 0 && (
         <ul className="small plain">
           {rejected.map((r) => (
@@ -184,9 +189,17 @@ function AgentFixes({ fixes, rejected }: { fixes: AgentFix[]; rejected: { title:
             <span className={`tag ${x.verified ? "verified" : x.verified === false ? "unverified" : ""}`}>
               {x.verified ? "Proven by re-scan" : x.verified === false ? "Re-scan still flags it" : "Applied cleanly"}
             </span>
+            {x.tradeoffs && <RiskBadge t={x.tradeoffs} />}
+            {x.applied && <span className="tag verified">PR #{x.applied.number}</span>}
           </summary>
           <p>{x.summary}</p>
-          {x.follow_up && <p className="callout small"><b>Also do this:</b> {x.follow_up}</p>}
+          {x.tradeoffs && (
+            <>
+              <h3>Tradeoffs</h3>
+              <TradeoffList t={x.tradeoffs} />
+            </>
+          )}
+          {x.follow_up && !x.tradeoffs && <p className="callout small"><b>Also do this:</b> {x.follow_up}</p>}
           {x.history && x.history.length > 1 ? (
             <ol className="muted small">
               {x.history.map((h, i) => <li key={i}>{h}</li>)}
@@ -197,23 +210,23 @@ function AgentFixes({ fixes, rejected }: { fixes: AgentFix[]; rejected: { title:
           <pre className="diff">
             {x.diff.split("\n").map((ln, i) => (
               <span key={i} className={ln.startsWith("+") && !ln.startsWith("+++") ? "add" : ln.startsWith("-") && !ln.startsWith("---") ? "del" : ln.startsWith("@@") ? "hunk" : ""}>
-                {ln}
-                {"\n"}
+                {ln || " "}
               </span>
             ))}
           </pre>
+          <FixIt scanId={scanId} repo={repo} fix={x} />
         </details>
       ))}
     </section>
   );
 }
 
-function FixPlan({ report }: { report: Report }) {
+function FixPlan({ report, scanId, projectId }: { report: Report; scanId: string; projectId: string }) {
   const featName = useMemo(() => Object.fromEntries(report.features.map((f) => [f.key, f.name])), [report]);
   return (
     <>
       {((report.fixes?.length ?? 0) > 0 || (report.agent?.fixes_rejected?.length ?? 0) > 0) && (
-        <AgentFixes fixes={report.fixes ?? []} rejected={report.agent?.fixes_rejected ?? []} />
+        <AgentFixes fixes={report.fixes ?? []} rejected={report.agent?.fixes_rejected ?? []} scanId={scanId} projectId={projectId} />
       )}
       {BUCKETS.map(([key, title, hint]) => {
         const rows = report.priorities.filter((p) => p.bucket === key);

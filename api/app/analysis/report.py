@@ -389,7 +389,19 @@ def _carry_features(result, earlier: dict, keys: set[str]) -> bool:
 def _carry_fixes(result, earlier: dict, findings_out: list[dict]) -> bool:
     """Keep the fixes written for this commit before, matched to findings by fingerprint."""
     index = {d["fingerprint"]: i for i, d in enumerate(findings_out)}
-    keep = {"summary", "diff", "files", "verified", "check", "attempts", "history", "follow_up"}
+    keep = {
+        "summary",
+        "diff",
+        "files",
+        "verified",
+        "check",
+        "attempts",
+        "history",
+        "follow_up",
+        "edits",
+        "tradeoffs",
+        "approval_key",
+    }
     for fix in earlier["report"].get("fixes", []):
         i = index.get(fix.get("fingerprint"))
         if i is not None:
