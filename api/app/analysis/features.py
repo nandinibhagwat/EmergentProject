@@ -458,20 +458,18 @@ DEF_LINE = re.compile(
 def _functions(text: str) -> list[tuple[str, int, int]]:
     """(name, start offset, end offset) of each function, ending where the next begins."""
     found = [(m.group(1) or m.group(2) or m.group(3), m.start()) for m in DEF_LINE.finditer(text)]
-    return [
-        (name, start, found[i + 1][1] if i + 1 < len(found) else len(text))
-        for i, (name, start) in enumerate(found)
-    ]
+    out = []
+    for i, (name, start) in enumerate(found):
+        end = found[i + 1][1] if i + 1 < len(found) else len(text)
+        route = EXPRESS_OR_DECORATOR.search(text, start + 1, end)  # a route ends it too
+        out.append((name, start, route.start() if route else end))
+    return out
 
 
-def _names_leading_to(text: str, line: int) -> set[str]:
-    """The function around `line` and every function in the same file that calls it."""
-    offset = sum(len(x) + 1 for x in text.splitlines()[: max(line - 1, 0)])
+def _callers(text: str, names: set[str]) -> set[str]:
+    """`names` plus every function in `text` that calls one of them, directly or not."""
     funcs = _functions(text)
-    here = [name for name, start, end in funcs if start <= offset < end]
-    if not here:
-        return set()
-    names = {here[0]}
+    names = set(names)
     for _ in range(5):
         more = {
             name
@@ -485,6 +483,13 @@ def _names_leading_to(text: str, line: int) -> set[str]:
     return names
 
 
+def _names_leading_to(text: str, line: int) -> set[str]:
+    """The function around `line` and every function in the same file that calls it."""
+    offset = sum(len(x) + 1 for x in text.splitlines()[: max(line - 1, 0)])
+    here = [name for name, start, end in _functions(text) if start <= offset < end]
+    return _callers(text, {here[0]}) if here else set()
+
+
 def _feature_calling(
     graph: "FeatureGraph", owners: list[str], repo: Repo, file: str, line: int
 ) -> str | None:
@@ -494,13 +499,16 @@ def _feature_calling(
     names = _names_leading_to(repo.files.get(file, ""), line)
     if not names:
         return None
-    pattern = re.compile(r"\b(" + "|".join(re.escape(n) for n in names) + r")\b")
     users = []
     for key in owners:
         feat = graph.features[key]
         paths = [label.split(" ", 1)[1] for label in feat.routes if " " in label]
         for entry in feat.entry_files:
             text = repo.files.get(entry, "")
+            # Handlers often reach the helper through a function of their own file
+            # (ensurePublicHost -> isPublicAddress).
+            reach = _callers(text, names)
+            pattern = re.compile(r"\b(" + "|".join(re.escape(n) for n in reach) + r")\b")
             for m in re.finditer(r"""['"`]([^'"`\n]+)['"`]""", text):
                 if m.group(1) not in paths:
                     continue

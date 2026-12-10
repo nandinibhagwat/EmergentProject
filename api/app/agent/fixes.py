@@ -28,6 +28,10 @@ from app.analysis.model import Finding
 from app.analysis.repo import Repo
 
 MAX_ATTEMPTS = 2
+# A snippet that could not be placed changed no code, so it does not use up an attempt;
+# this many such misses are forgiven per issue.
+FREE_MISSES = 2
+LOCATE_ERROR = "The snippet to find in"
 BEHAVIOUR_NOTE = (
     "Every call the old code made still gets the same values. The code was checked, not run."
 )
@@ -130,6 +134,28 @@ def _locate(original: str, find: str) -> re.Match | None:
     return matches[0]
 
 
+def _locate_error(path: str, original: str, find: str) -> str:
+    """Why a snippet could not be placed, with line numbers the agent can act on."""
+    parts = find.split(MASK)
+    pattern = "([^\n]+?)".join(re.escape(part) for part in parts)
+    starts = [original.count("\n", 0, m.start()) + 1 for m in re.finditer(pattern, original)]
+    if len(starts) > 1:
+        where = ", ".join(str(n) for n in starts[:6])
+        return (
+            f"{LOCATE_ERROR} {path} appears {len(starts)} times (lines {where}). Include more "
+            "of the surrounding lines (for example the def line above) so it matches only once."
+        )
+    first = next((ln.strip() for ln in find.splitlines() if ln.strip()), "")
+    near = [n for n, line in enumerate(original.splitlines(), 1) if first and first[:40] in line][
+        :3
+    ]
+    hint = f" Its first line is at line {', '.join(map(str, near))}." if near else ""
+    return (
+        f"{LOCATE_ERROR} {path} was not found. Copy it exactly from read_file, indentation "
+        f"included, and do not include the line numbers.{hint}"
+    )
+
+
 def _restore_masked_lines(find: str, original: str, replace: str) -> tuple[str | None, str]:
     """Put hidden values back, but only on lines copied unchanged from the snippet.
 
@@ -168,10 +194,7 @@ def apply_edits(repo: Repo, edits: list[dict]) -> tuple[dict[str, str], str | No
         text = changed.get(path, repo.files[path])
         match = _locate(text, find)
         if match is None:
-            return (
-                {},
-                f"The snippet to find in {path} must appear exactly once; copy it from read_file.",
-            )
+            return {}, _locate_error(path, text, find)
         if MASK in replace:
             replace, error = _restore_masked_lines(find, match.group(0), replace)
             if replace is None:
@@ -433,6 +456,7 @@ def run_fixes(
     if not targets:
         return result
     attempts: dict[int, int] = {}
+    misses: dict[int, int] = {}  # snippets that could not be placed, per issue
     history: dict[int, list[str]] = {}  # what the checks said about each attempt
 
     def handle(name: str, args: dict) -> tuple[str, bool]:
@@ -453,6 +477,10 @@ def run_fixes(
         if error:
             history.setdefault(iid, []).append(f"Not applied: {error}")
             result.rejected[iid] = error[:400]
+            if error.startswith(LOCATE_ERROR) and misses.get(iid, 0) < FREE_MISSES:
+                misses[iid] = misses.get(iid, 0) + 1
+                attempts[iid] -= 1  # nothing was changed: this try is not counted
+                return f"Not applied: {error} This try was not counted; propose again.", True
             return f"Not applied: {error}", True
         changed = {p: t for p, t in changed.items() if t != repo.files[p]}
         diff = unified_diff(repo, changed)

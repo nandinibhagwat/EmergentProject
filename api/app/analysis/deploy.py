@@ -27,7 +27,10 @@ DEPLOY_FILES = (
     "nixpacks.toml",
 )
 ERROR_HANDLER = re.compile(
-    r"\(\s*err\w*\s*,\s*req\s*,\s*res\s*,\s*next\s*\)|exception_handler|errorhandler|@app\.errorhandler"
+    # Express error middleware takes four arguments, the error first: (err, req, res, next),
+    # also written (error, _req, res, _next).
+    r"\(\s*(?:err\w*|e)\s*,\s*_?\w+\s*,\s*_?\w+\s*,\s*_?\w+\s*\)\s*(?:=>|\{)"
+    r"|exception_handler|errorhandler|@app\.errorhandler"
 )
 RATE_LIMIT = re.compile(
     r"(?i)(express-rate-limit|rateLimit\(|slowapi|Limiter\(|ratelimit|@upstash/ratelimit|throttle)"
@@ -205,7 +208,11 @@ def run_checks(repo: Repo, findings: list[Finding], routes: list[Route]) -> list
     runtime_pinned = (
         any((d.get("engines") or {}).get("node") for _, d in pkgs)
         or repo.has(".nvmrc", ".node-version", "runtime.txt", ".python-version")
-        or bool(re.search(r"FROM\s+\S+:\S+", repo.files.get("Dockerfile", "")))
+        or any(
+            re.search(r"(?m)^FROM\s+\S+:\S+", repo.files[p])
+            for p in repo.files
+            if p.rsplit("/", 1)[-1].startswith("Dockerfile")
+        )
     )
     add(
         "runtime_pinned",

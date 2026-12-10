@@ -38,7 +38,9 @@ EXPRESS_ROUTE = re.compile(
     r"""\b(?P<obj>app|router|server|api|\w+Router)\s*\.\s*(?P<m>get|post|put|patch|delete|all)\s*\(\s*(?P<q>['"`])(?P<path>[^'"`]+)(?P=q)(?P<args>[^\n]*)""",
     re.I,
 )
-EXPRESS_USE_AUTH = re.compile(r"\b(app|router|\w+Router)\s*\.\s*use\s*\(([^)]*)\)")
+EXPRESS_USE_AUTH = re.compile(
+    r"""\b(app|router|\w+Router)\s*\.\s*use\s*\(\s*(?:(['"`])(?P<prefix>[^'"`]*)\2\s*,)?([^\n]*)"""
+)
 PY_DECORATOR = re.compile(
     r"""@(?P<obj>\w+)\.(?P<m>get|post|put|patch|delete|api_route|route)\(\s*(?P<q>['"])(?P<path>[^'"]+)(?P=q)(?P<rest>[^\n]*)"""
 )
@@ -207,18 +209,25 @@ def extract_routes(repo: Repo) -> list[Route]:
 
     for path, text in repo.iter(".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx"):
         # Express-style routers.
-        global_auth = None
+        global_auth = []  # (where, evidence, path prefix it covers)
         for u in EXPRESS_USE_AUTH.finditer(text):
-            if AUTH_WORDS.search(u.group(2)):
-                global_auth = (u.start(), u.group(0)[:80])
+            if AUTH_WORDS.search(u.group(4)):
+                global_auth.append((u.start(), u.group(0)[:80], u.group("prefix") or ""))
         for m in EXPRESS_ROUTE.finditer(text):
             args = m.group("args")
             region = _region(text, m.start(), EXPRESS_ROUTE)
-            auth = (
-                AUTH_WORDS.search(args)
-                or (global_auth if global_auth and global_auth[0] < m.start() else None)
-                or AUTH_WORDS.search(region[:400])
+            later_use = EXPRESS_USE_AUTH.search(region, 1)
+            if later_use:  # middleware set up after this route does not protect it
+                region = region[: later_use.start()]
+            covering = next(
+                (
+                    g
+                    for g in global_auth
+                    if g[0] < m.start() and m.group("path").startswith(g[2].rstrip("/"))
+                ),
+                None,
             )
+            auth = AUTH_WORDS.search(args) or covering or AUTH_WORDS.search(region[:400])
             evidence = auth.group(0) if hasattr(auth, "group") else auth[1] if auth else None
             routes.append(
                 Route(

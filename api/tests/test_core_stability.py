@@ -278,3 +278,68 @@ def test_agent_decisions_are_collected_with_masked_code():
     blob = repr(rows)
     assert "kq83jfa9xz2mvnqp1rzz" not in blob and "[masked]" in blob
     assert collect({"agent": {"ran": False}}, repo) == []
+
+
+def test_a_misplaced_snippet_does_not_use_up_an_attempt():
+    from app.agent.fixes import run_fixes
+    from tests.test_agent import ScriptedClient, response, tool_use
+
+    code = "def a():\n    x = 1\n    return x\n\n\ndef b():\n    x = 1\n    return x\n"
+    repo = Repo.from_dict({"app/m.py": code})
+    target = Finding(
+        "complex-function",
+        "quality",
+        "medium",
+        "Complex function `a`",
+        "d",
+        "f",
+        file="app/m.py",
+        line=1,
+    )
+
+    def twice(req):
+        edit = {"file": "app/m.py", "find": "    x = 1\n", "replace": "    x = 2\n"}
+        return response(
+            [tool_use("propose_fix", {"issue_id": 0, "summary": "s", "edits": [edit]}, 1)]
+        )
+
+    def missing(req):
+        note = req["messages"][-1]["content"][0]["content"]
+        assert "appears 2 times (lines 2, 7)" in note and "not counted" in note
+        edit = {"file": "app/m.py", "find": "  y = 1", "replace": "  y = 2"}
+        return response(
+            [tool_use("propose_fix", {"issue_id": 0, "summary": "s", "edits": [edit]}, 2)]
+        )
+
+    def stop(req):
+        note = req["messages"][-1]["content"][0]["content"]
+        assert "was not found" in note and "not counted" in note
+        return response([{"type": "text", "text": "Done."}])
+
+    result = run_fixes(
+        ScriptedClient([twice, missing, stop, stop, stop]), repo, [target], [0], fallbacks=False
+    )
+    assert 0 not in result.fixes
+
+
+def test_express_middleware_with_a_path_prefix_protects_later_routes():
+    server = (
+        "app.post('/api/v1/auth/login', async (req, res) => {});\n"
+        "app.use('/api/v1', (req, res, next) => req.path.startsWith('/auth/') ? next() : "
+        "requireAuth(req, res, next));\n"
+        "app.post('/api/v1/crawls', async (req, res, next) => {\n  res.json({});\n});\n"
+        "app.post('/hooks/stripe', async (req, res) => {});\n"
+    )
+    got = {r.path: r.has_auth for r in extract_routes(Repo.from_dict({"server.js": server}))}
+    assert got == {"/api/v1/auth/login": False, "/api/v1/crawls": True, "/hooks/stripe": False}
+
+
+def test_error_middleware_and_a_pinned_dockerfile_in_a_subfolder_count():
+    from app.analysis.deploy import ERROR_HANDLER, run_checks
+
+    assert ERROR_HANDLER.search("app.use((err, _req, res, _next) => { res.end(); });")
+    assert ERROR_HANDLER.search("app.use(function (error, req, res, next) {")
+    assert not ERROR_HANDLER.search("list.forEach((event, i, all, x) => {})")
+    repo = Repo.from_dict({"backend/Dockerfile": "FROM node:22-bookworm-slim\n", "a.js": "x"})
+    checks = {c.key: c.passed for c in run_checks(repo, [], [])}
+    assert checks["runtime_pinned"]
