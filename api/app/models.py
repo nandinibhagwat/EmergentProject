@@ -137,3 +137,23 @@ class AgentDecision(Base):
     user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     judged_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class FixJob(Base):
+    """One finding (or a group of alike findings) for the AI agent to fix in the background."""
+
+    __tablename__ = "fix_jobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[UUID] = mapped_column(ForeignKey("teams.id"))
+    scan_id: Mapped[UUID] = mapped_column(ForeignKey("scans.id"))
+    fingerprint: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(12))  # auto | on_demand
+    priority: Mapped[float] = mapped_column(default=0)
+    status: Mapped[str] = mapped_column(String(12), server_default="queued")
+    note: Mapped[str | None] = mapped_column(String(500))
+    attempts: Mapped[int] = mapped_column(server_default="0")
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]

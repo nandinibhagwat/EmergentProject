@@ -673,3 +673,13 @@ pre.diff .hunk { color: #6e6e73; }
 .decisions .decision { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; padding: 0.7rem 0; border-top: 1px solid var(--line); }
 .decisions .decision p { margin: 0.2rem 0 0; }
 button.primary.wrong { background: var(--bad); border-color: var(--bad); color: #1a0505; }
+
+/* Generate fix and the background fix queue */
+.generate-fix { margin-top: 0.6rem; }
+.generate-fix button.primary { padding: 0.4rem 0.9rem; }
+.generate-fix button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
+.fix-ready { margin-top: 0.5rem; display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; }
+.queue-status { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; color: var(--muted); }
+.spinner.sm { width: 14px; height: 14px; margin: 0; border-width: 2px; display: inline-block; vertical-align: middle; }
+.pr-tests { margin-top: 0.5rem; display: block; }
+.pr-tests ul { margin: 0.3rem 0 0 1rem; }

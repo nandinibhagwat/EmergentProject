@@ -38,6 +38,7 @@ def build_report(
     secret_scorer=None,
     agent=None,
     earlier: dict | None = None,
+    fixes_in_scan: bool = True,
 ) -> dict:
     """`live_runner(routes, tables) -> LiveResult` runs live checks when a verified URL exists.
     `agent` (app.agent.runner.ShipgateAgent) checks findings, judges features and writes fixes.
@@ -220,7 +221,8 @@ def build_report(
     )
 
     fixes_out = []
-    if agent is not None:
+    # With the fix queue on, fixes are written after the scan (app/autofix/jobs.py).
+    if agent is not None and fixes_in_scan:
         targets = [r["finding"] for r in priorities if r["bucket"] in ("fix_now", "fix_soon")]
         fix_result = agent.fixes(repo, static.findings, targets)
         if earlier and not fix_result.fixes and not fix_result.rejected and fix_result.stats.error:

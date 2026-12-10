@@ -52,6 +52,15 @@ class Settings(BaseSettings):
     agent_max_turns: int = 40
     agent_time_budget_seconds: int = 300  # triage; feature mapping and fixes add up to 5.5 min
 
+    # Fixes. With the queue on, the scan finishes without writing fixes; the AI agent then
+    # writes them in the background, most important first, and they appear in the report
+    # as each is ready. "Generate fix" on any finding adds it to the front of the queue.
+    fix_queue_enabled: bool = True
+    fix_budget_per_scan: int = 5  # automatic AI fix runs per scan (a group of alike issues is one)
+    fix_group_max: int = 5  # alike issues fixed together in one AI run and one patch
+    fix_time_budget_seconds: int = 180
+    fix_job_timeout_minutes: int = 10
+
     @field_validator("database_url")
     @classmethod
     def _normalise_driver(cls, v: str) -> str:

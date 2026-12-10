@@ -105,6 +105,18 @@ export type AgentFix = {
   tradeoffs?: Tradeoffs;
   approval_key?: string;
   applied?: AppliedFix | null;
+  source?: "agent";
+  job?: "auto" | "on_demand";
+  covers?: string[];
+  cached_from?: string;
+};
+export type FixJob = {
+  fingerprint: string;
+  kind: "auto" | "on_demand";
+  status: "queued" | "running" | "done" | "failed" | "skipped";
+  note: string | null;
+  created_at: string | null;
+  finished_at: string | null;
 };
 export type TradeoffKind = "config" | "breaks" | "behaviour" | "migration" | "performance" | "compat";
 export type Tradeoffs = {
@@ -115,7 +127,14 @@ export type Tradeoffs = {
   items: { kind: TradeoffKind; text: string; by: "agent" | "check" }[];
   from_agent: boolean;
 };
-export type AppliedFix = { url: string; number: number; branch: string; base: string; at: string; risk?: string | null };
+export type AppliedFix = { url: string; number: number; branch: string; base: string; at: string; risk?: string | null; tests?: PrTests };
+export type PrTests = {
+  state: "passed" | "failed" | "pending" | "none" | "unknown";
+  checks: { name: string; state: "passed" | "failed" | "pending"; url: string | null }[];
+  sha?: string;
+  error?: string;
+  stale?: string;
+};
 export type AgentRun = {
   enabled: boolean;
   ran?: boolean;
@@ -195,6 +214,7 @@ export type Report = {
   engine?: Record<"secret" | "impact" | "importance", "model" | "rules" | "agent"> & { triage?: "agent" | "off"; fixes?: "agent" | "off" };
   agent?: AgentRun;
   fixes?: AgentFix[];
+  fix_queue?: { queued: number; budget: number; beyond_budget: number };
   live: { reachable: boolean; pass_rate: number | null; pages: { url: string; status: number | null; ms: number | null; title: string | null }[] } | null;
   verdict?: { verdict: "pass" | "block"; reasons: string[] };
 };
@@ -287,6 +307,11 @@ export const api = {
     request<AgentDecision>("PUT", `/scans/${scanId}/decisions/${id}`, { verdict, note: note ?? null }),
   applyFix: (scanId: string, fingerprint: string, approval_key: string, github_token: string) =>
     request<AppliedFix>("POST", `/scans/${scanId}/fixes/${encodeURIComponent(fingerprint)}/apply`, { approved: true, approval_key, github_token }),
+  generateFix: (scanId: string, fingerprint: string) =>
+    request<FixJob>("POST", `/scans/${scanId}/findings/${encodeURIComponent(fingerprint)}/fix`),
+  fixTests: (scanId: string, fingerprint: string) =>
+    request<PrTests>("GET", `/scans/${scanId}/fixes/${encodeURIComponent(fingerprint)}/tests`),
+  fixJobs: (scanId: string) => request<FixJob[]>("GET", `/scans/${scanId}/fix-jobs`),
   tokens: (projectId: string) => request<Token[]>("GET", `/projects/${projectId}/tokens`),
   createToken: (projectId: string, name: string) =>
     request<Token & { token: string }>("POST", `/projects/${projectId}/tokens`, { name }),

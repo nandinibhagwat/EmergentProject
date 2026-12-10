@@ -10,6 +10,7 @@ import time
 
 from sqlalchemy import text
 
+from app.autofix import jobs as fix_jobs
 from app.config import get_settings
 from app.db import session_for
 from app.scans.service import run_scan
@@ -37,8 +38,10 @@ def _loop(stop: threading.Event, worker_no: int) -> None:
                         text("SELECT sg.requeue_stale_scans(:m)"),
                         {"m": settings.scan_timeout_minutes},
                     )
+                fix_jobs.requeue_stale()
                 last_requeue = time.monotonic()
-            if not claim_and_run_one():
+            # Scans first: a person is waiting for the report. Fixes fill the gaps.
+            if not claim_and_run_one() and not fix_jobs.claim_and_run_one():
                 stop.wait(2.0)
         except Exception:
             log.exception("worker loop error")

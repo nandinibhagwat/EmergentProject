@@ -2,6 +2,7 @@
 // before a pull request is opened on the scanned repository.
 import { useEffect, useRef, useState } from "react";
 import { api, type AgentFix, type AppliedFix, type TradeoffKind, type Tradeoffs } from "../api";
+import { PrTests } from "./PrTests";
 
 const KIND: Record<TradeoffKind, string> = {
   config: "Needs config",
@@ -57,11 +58,12 @@ export function FixIt({ scanId, repo, fix }: { scanId: string; repo: string | nu
   const [open, setOpen] = useState(false);
   if (applied)
     return (
-      <p className="fixit-done">
+      <div className="fixit-done">
         <span className="tag verified">Applied</span> Pull request{" "}
         <a href={applied.url} target="_blank" rel="noreferrer">#{applied.number}</a> opened from <span className="mono">{applied.branch}</span> into{" "}
         <span className="mono">{applied.base}</span>. Review and merge it on GitHub.
-      </p>
+        <PrTests scanId={scanId} fingerprint={fix.fingerprint} initial={applied.tests} />
+      </div>
     );
   const blocked = whyNot(fix);
   return (

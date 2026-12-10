@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AgentVerdict, Finding } from "../api";
 import { CodeSnippet } from "../charts";
 import { Sev } from "../ui";
+import { GenerateFix } from "./FixQueue";
 
 export const EFFORT_TEXT = { S: "under an hour", M: "a few hours", L: "a day or more" } as const;
 
@@ -63,6 +64,7 @@ export function FindingDetail({ f }: { f: Finding }) {
       <div className="fix">
         <b>How to fix</b>
         <p>{f.fix}</p>
+        <GenerateFix f={f} />
       </div>
       <p className="muted small">
         rule {f.rule_id}
