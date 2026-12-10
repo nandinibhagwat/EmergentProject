@@ -179,7 +179,13 @@ function AgentFixes({ fixes, rejected }: { fixes: AgentFix[]; rejected: { title:
             </span>
           </summary>
           <p>{x.summary}</p>
-          <p className="muted small">{x.check}</p>
+          {x.history && x.history.length > 1 ? (
+            <ol className="muted small">
+              {x.history.map((h, i) => <li key={i}>{h}</li>)}
+            </ol>
+          ) : (
+            <p className="muted small">{x.check}</p>
+          )}
           <pre className="diff">
             {x.diff.split("\n").map((ln, i) => (
               <span key={i} className={ln.startsWith("+") && !ln.startsWith("+++") ? "add" : ln.startsWith("-") && !ln.startsWith("---") ? "del" : ln.startsWith("@@") ? "hunk" : ""}>

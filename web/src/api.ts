@@ -87,6 +87,7 @@ export type AgentFix = {
   verified: boolean | null;
   check: string;
   attempts: number;
+  history?: string[];
 };
 export type AgentRun = {
   enabled: boolean;

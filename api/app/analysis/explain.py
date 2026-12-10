@@ -120,6 +120,28 @@ FAMILIES: list[tuple[tuple[str, ...], str, str, str, str]] = [
 ]
 OTHER = ("Code quality", "", "This makes the code harder to change safely or to run reliably.", "")
 DEPLOY = ("Deployment", "", "Hosting this app without it risks outages or slow recovery.", "")
+DEPLOY_WHY = {
+    "deploy-rate_limit": (
+        "Without a limit, a script can try thousands of passwords a minute against one account.",
+        "Attackers replay leaked email and password lists against the login route until one works.",
+    ),
+    "deploy-security_headers": (
+        "Without these headers, browsers let other sites frame your pages and run injected "
+        "scripts more easily.",
+        "A hostile page loads yours in a hidden frame to trick users into clicking, or an "
+        "injected script runs because no Content-Security-Policy blocks it.",
+    ),
+    "deploy-error_handling": (
+        "An unhandled error can crash the server or send a stack trace with file paths and "
+        "settings to the visitor.",
+        "",
+    ),
+    "deploy-runtime_pinned": (
+        "The host may pick a different Node or Python version on the next deploy, and the app "
+        "can fail to start.",
+        "",
+    ),
+}
 
 SECURITY_GROUPS = [
     "Secrets",
@@ -136,7 +158,12 @@ def family(rule_id: str, category: str) -> tuple[str, str, str, str]:
     for prefixes, group, owasp, why, attack in FAMILIES:
         if rule_id.startswith(prefixes):
             return group, owasp, why, attack
-    return DEPLOY if category == "deploy" else OTHER
+    if category == "deploy":
+        if rule_id in DEPLOY_WHY:
+            why, attack = DEPLOY_WHY[rule_id]
+            return DEPLOY[0], DEPLOY[1], why, attack
+        return DEPLOY
+    return OTHER
 
 
 def effort_label(rule_id: str) -> str:

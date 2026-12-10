@@ -235,10 +235,13 @@ def run_fixes(
     """Fix the first `limit` targets that point at a file (in priority order)."""
     tools = RepoTools(repo)
     result = FixResult()
-    targets = [i for i in targets if findings[i].file in repo.files][:limit]
+    targets = [
+        i for i in targets if findings[i].file in repo.files and findings[i].severity != "info"
+    ][:limit]
     if not targets:
         return result
     attempts: dict[int, int] = {}
+    history: dict[int, list[str]] = {}  # what the checks said about each attempt
 
     def handle(name: str, args: dict) -> tuple[str, bool]:
         out = tools.dispatch(name, args)
@@ -257,8 +260,20 @@ def run_fixes(
         changed, error = apply_edits(repo, args.get("edits") or [])
         if error:
             return f"Not applied: {error}", True
+        changed = {p: t for p, t in changed.items() if t != repo.files[p]}
+        diff = unified_diff(repo, changed)
+        history.setdefault(iid, [])
+        if not changed or not diff.strip():
+            history[iid].append("The change did not alter any code.")
+            result.rejected[iid] = "the change did not alter any code"
+            return (
+                "Rejected: the edits change nothing. Change the code that causes the issue, or "
+                "say in one sentence why it cannot be fixed in code.",
+                True,
+            )
         problems = check_patch(repo, changed)
         if problems:
+            history[iid].append("Code check failed: " + " ".join(problems)[:300])
             result.rejected[iid] = " ".join(problems)[:400]
             left = MAX_ATTEMPTS - attempts[iid]
             return (
@@ -269,13 +284,15 @@ def run_fixes(
             )
         result.rejected.pop(iid, None)
         verified, note = verify(repo, changed, findings[iid])
+        history[iid].append(note)
         result.fixes[iid] = {
             "summary": str(args.get("summary") or "").strip()[:500],
-            "diff": unified_diff(repo, changed),
+            "diff": diff,
             "files": sorted(changed),
             "verified": verified,
             "check": note,
             "attempts": attempts[iid],
+            "history": list(history[iid]),
         }
         return note, verified is False
 

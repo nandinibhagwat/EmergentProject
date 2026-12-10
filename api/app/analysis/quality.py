@@ -34,7 +34,8 @@ PY_COMPLEXITY_LIMIT = 15
 JS_COMPLEXITY_LIMIT = 20
 COMPLEXITY_RULE = (
     "Complexity is 1 plus one for each if, for, while, case, catch, &&, || and ?: "
-    "(Python: if, for, while, try, with, except, and/or, comprehensions, match)."
+    "(Python: if/elif, for, while, except, case, x if y else z, comprehensions, assert, "
+    "and each extra and/or operand)."
 )
 
 
@@ -91,35 +92,49 @@ TODO = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
 CONSOLE = re.compile(r"\bconsole\.(log|debug)\(")
 
 
+_PY_BRANCHES = (
+    ast.If,
+    ast.For,
+    ast.AsyncFor,
+    ast.While,
+    ast.IfExp,
+    ast.ExceptHandler,
+    ast.comprehension,
+    ast.match_case,
+    ast.Assert,
+)
+_PY_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+
+
+def _py_function_complexity(func: ast.AST) -> int:
+    """McCabe complexity of one function: 1, plus 1 per if/elif, loop, except, case,
+    conditional expression, comprehension and assert, plus 1 per extra operand of
+    and/or. Nested functions and classes are measured on their own, not counted here."""
+    c = 1
+    stack = list(ast.iter_child_nodes(func))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, _PY_SCOPES):
+            continue
+        if isinstance(node, _PY_BRANCHES):
+            c += 1
+        elif isinstance(node, ast.BoolOp):
+            c += len(node.values) - 1
+        stack.extend(ast.iter_child_nodes(node))
+    return c
+
+
 def _py_complexity(text: str) -> list[tuple[str, int, int]]:
     """(function name, line, cyclomatic complexity) for each Python function."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return []
-    out = []
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            c = 1 + sum(
-                isinstance(
-                    n,
-                    (
-                        ast.If,
-                        ast.For,
-                        ast.While,
-                        ast.Try,
-                        ast.With,
-                        ast.BoolOp,
-                        ast.IfExp,
-                        ast.ExceptHandler,
-                        ast.comprehension,
-                        ast.Match,
-                    ),
-                )
-                for n in ast.walk(node)
-            )
-            out.append((node.name, node.lineno, c))
-    return out
+    return [
+        (node.name, node.lineno, _py_function_complexity(node))
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
 
 
 def analyse_quality(repo: Repo) -> tuple[list[Finding], dict]:

@@ -207,7 +207,7 @@ def test_playwright_suite_has_no_duplicate_tests():
     assert suite.count('test("GET /api/x does not crash"') == 1
 
 
-def test_local_test_database_password_is_low_not_critical():
+def test_local_test_database_password_is_info_not_critical():
     ci = (
         "jobs:\n  test:\n    env:\n"
         "      DATABASE_URL: postgresql+psycopg://app_owner:Sh1pTest99@localhost:5432/app_test\n"
@@ -219,8 +219,13 @@ def test_local_test_database_password_is_low_not_critical():
     for f in report["findings"]:
         if f["rule_id"].startswith("secret-db-url"):
             by_file.setdefault(f["file"], []).append(f)
-    assert {f["severity"] for f in by_file[".github/workflows/ci.yml"]} == {"low"}
+    assert {f["severity"] for f in by_file[".github/workflows/ci.yml"]} == {"info"}
     assert by_file["server/db.py"][0]["severity"] == "critical"
+    # Fine where it is, so it is never one of the things to fix first.
+    ci_ids = {
+        i for i, f in enumerate(report["findings"]) if f["file"] == ".github/workflows/ci.yml"
+    }
+    assert not ci_ids & {p["finding"] for p in report["priorities"]}
 
 
 def test_site_pulse_review_fixes():

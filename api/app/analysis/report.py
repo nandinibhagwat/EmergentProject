@@ -130,7 +130,7 @@ def build_report(
                 "security_grade": grading.letter(sec),
                 "quality": round(qual, 1),
                 "quality_grade": grading.letter(qual),
-                "findings": sum(1 for _ in own),
+                "findings": sum(1 for x in own if x.severity != "info"),
                 "smoke": smoke,
                 "impact": [asdict(i) for i in impacts],
             }

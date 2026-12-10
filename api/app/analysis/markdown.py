@@ -159,6 +159,11 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             w(f"### {x['title']} ({state})")
             w(x["summary"])
             w("")
+            tries = x.get("history") or ([x["check"]] if x.get("check") else [])
+            for n, note in enumerate(tries, 1):
+                w(f"- Attempt {n}: {note}" if len(tries) > 1 else f"- Check: {note}")
+            if tries:
+                w("")
             w("```diff")
             w(x["diff"].rstrip())
             w("```")

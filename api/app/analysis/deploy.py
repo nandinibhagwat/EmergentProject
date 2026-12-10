@@ -128,14 +128,17 @@ def run_checks(repo: Repo, findings: list[Finding], routes: list[Route]) -> list
         "(see Secrets in All findings).",
     )
 
+    locked = "deps-no-lockfile" not in ids and "deps-unpinned" not in ids
     add(
         "lockfile",
         "Dependencies locked",
-        "deps-no-lockfile" not in ids,
+        locked,
         8,
-        "Lockfile present."
-        if "deps-no-lockfile" not in ids
-        else "No lockfile, so builds are not reproducible.",
+        "Lockfile present and versions pinned."
+        if locked
+        else "No lockfile, so builds are not reproducible."
+        if "deps-no-lockfile" in ids
+        else "Some dependencies are not pinned to exact versions (see Dependencies).",
     )
 
     health = any(re.search(r"(?i)health|ready|ping|status", r.path) for r in routes)

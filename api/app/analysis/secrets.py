@@ -253,7 +253,7 @@ def scan_secrets(repo: Repo, scorer: SecretScorer = heuristic_score) -> list[Fin
                         Finding(
                             "secret-db-url-local",
                             "security",
-                            "low",
+                            "info",  # fine where it is: shown, but never scored or prioritised
                             "Local test database password in code",
                             "A database password is written into the code, but the address points at "
                             "this machine or a CI/docker service container, so it only opens a "

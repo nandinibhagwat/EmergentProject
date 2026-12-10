@@ -284,3 +284,126 @@ def test_ranking_must_cover_every_feature_and_split_the_budget():
     )
     assert points_to_importance(25, 4) == 50 and points_to_importance(60, 4) == 100
     assert points_to_importance(10, 4) == 20
+
+
+def test_python_complexity_counts_each_function_on_its_own():
+    from app.analysis.quality import function_complexity
+
+    src = (
+        "class Engine:\n"
+        "    async def worker(self, a, b, c):\n"
+        "        with open(a) as fh:\n"
+        "            pass\n"
+        "        try:\n"
+        "            pass\n"
+        "        except ValueError:\n"
+        "            pass\n"
+        "        if a and b and c:\n"
+        "            return 1\n"
+        "        def helper():\n"
+        "            if a:\n"
+        "                return 2\n"
+        "            return 3\n"
+        "        return helper()\n"
+    )
+    # 1 + except + if + two extra and-operands; `with`, `try` and the nested helper do not count
+    assert function_complexity("e.py", src) == {"worker": 5, "helper": 2}
+
+
+def test_fix_that_changes_nothing_is_thrown_away():
+    def turn(req):
+        issue = next(i for i in first_payload(req) if "SQL" in i["title"])
+        same = "pool.query(`SELECT * FROM items WHERE id = ${req.query.id}`)"
+        edit = {"file": "server.js", "find": same, "replace": same}
+        return response(
+            [
+                tool_use(
+                    "propose_fix",
+                    {"issue_id": issue["issue_id"], "summary": "x", "edits": [edit]},
+                    1,
+                )
+            ]
+        )
+
+    report = build_report(Repo.from_dict(FILES), agent=agent([DONE, DONE, turn]))
+    assert not any("SQL" in x["title"] for x in report["fixes"])
+    why = [r["why"] for r in report["agent"]["fixes_rejected"]]
+    assert why == ["the change did not alter any code"]
+
+
+def test_every_attempt_and_its_numbers_are_in_the_report():
+    files = {**FILES, "v.js": VALIDATE}
+    state = {}
+
+    def turn1(req):
+        issue = json.loads(req["messages"][0]["content"].split("\n", 1)[1])[0]
+        assert "complexity 20 or less" in issue["target"]
+        state["iid"] = issue["issue_id"]
+        edit = {
+            "file": "v.js",
+            "find": "  if (body.s && body.t)",
+            "replace": "  if (body.s && body.t && body.u)",
+        }
+        return response(
+            [
+                tool_use(
+                    "propose_fix",
+                    {"issue_id": state["iid"], "summary": "Try 1.", "edits": [edit]},
+                    1,
+                )
+            ]
+        )
+
+    def turn2(req):
+        edit = {
+            "file": "v.js",
+            "find": "  if (body.s && body.t) return { error: 'st' };\n",
+            "replace": "",
+        }
+        return response(
+            [
+                tool_use(
+                    "propose_fix",
+                    {"issue_id": state["iid"], "summary": "Try 2.", "edits": [edit]},
+                    2,
+                )
+            ]
+        )
+
+    from app.agent.fixes import run_fixes
+    from app.analysis.markdown import report_markdown as md_of
+    from tests.test_agent import ScriptedClient
+
+    repo = Repo.from_dict(files)
+    target = Finding(
+        "complex-function",
+        "quality",
+        "low",
+        "Complex function `validateRequest` (complexity 21)",
+        "d",
+        "f",
+        file="v.js",
+        line=1,
+    )
+    result = run_fixes(ScriptedClient([turn1, turn2]), repo, [target], [0], fallbacks=False)
+    fix = result.fixes[0]
+    assert fix["verified"] is True and len(fix["history"]) == 2
+    report = build_report(repo)
+    report["fixes"] = [{**fix, "title": target.title, "fingerprint": "x", "severity": "low"}]
+    md = md_of(report, "x", {})
+    assert "Attempt 1: `validateRequest` now has complexity 22 (was 21)" in md
+    assert "Attempt 2: Re-scan passed: `validateRequest` complexity 21 -> 19 (limit 20)" in md
+
+
+def test_report_parts_agree_with_each_other():
+    files = {
+        "requirements.txt": "fastapi\nhttpx\n",
+        "app.py": "from fastapi import FastAPI\napp = FastAPI()\n",
+        ".env.example": "DATABASE_URL=postgresql://app:Sh1pTest99@localhost:5432/app\n",
+    }
+    report = build_report(Repo.from_dict(files))
+    lock = next(c for c in report["checks"] if c["key"] == "lockfile")
+    assert any(f["rule_id"] == "deps-unpinned" for f in report["findings"])
+    assert lock["passed"] is False and "not pinned" in lock["detail"]
+    local = [i for i, f in enumerate(report["findings"]) if f["rule_id"] == "secret-db-url-local"]
+    assert local and not set(local) & {p["finding"] for p in report["priorities"]}
