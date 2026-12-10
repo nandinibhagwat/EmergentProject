@@ -61,7 +61,21 @@ def collect(report: dict, repo: Repo) -> list[dict]:
     model = (agent.get("model") or "") or None
     rows: list[dict] = []
 
+    # Results kept from an earlier scan of the same commit were logged with that scan.
+    skip = {
+        stage
+        for key, stages in (
+            ("carried", ("triage",)),
+            ("features_carried", ("importance", "link")),
+            ("fixes_carried", ("fix",)),
+        )
+        if agent.get(key)
+        for stage in stages
+    }
+
     def add(stage: str, item: str, given: dict, decided: dict) -> None:
+        if stage in skip:
+            return
         rows.append(
             {
                 "stage": stage,

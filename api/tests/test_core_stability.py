@@ -460,3 +460,103 @@ def test_python_order_by_from_an_allow_list_is_identifier_interpolation():
     rules = {(f.rule_id, f.line) for f in scan_patterns(Repo.from_dict({"app/q.py": py}))}
     assert ("sql-identifier-interpolation", 4) in rules and ("sql-injection-concat", 4) not in rules
     assert ("sql-injection-concat", 6) in rules
+
+
+def test_same_commit_keeps_the_agents_earlier_results_when_it_cannot_run():
+    from app.agent.decisions import collect
+    from app.agent.loop import LoopStats
+    from app.analysis.markdown import report_markdown
+    from app.analysis.report import build_report
+    from tests.test_agent import FILES, agent, first_payload, response, tool_use
+
+    ids = {}
+
+    def turn1(req):
+        ids.update({c["rule"]: c["finding_id"] for c in first_payload(req)["candidates"]})
+        return response(
+            [
+                tool_use("read_file", {"path": ".github/workflows/ci.yml"}, 1),
+                tool_use("read_file", {"path": "server.js"}, 2),
+            ]
+        )
+
+    def turn2(req):
+        db = next(v for k, v in ids.items() if k.startswith("secret-db-url"))
+        return response(
+            [
+                tool_use(
+                    "record_verdict",
+                    {
+                        "finding_id": db,
+                        "verdict": "dismiss",
+                        "severity": "info",
+                        "reason": "CI throwaway database.",
+                        "evidence": [{"file": ".github/workflows/ci.yml", "line": 7}],
+                    },
+                    3,
+                ),
+                tool_use(
+                    "record_verdict",
+                    {
+                        "finding_id": ids["sql-injection-concat"],
+                        "verdict": "downgrade",
+                        "severity": "medium",
+                        "reason": "Only admins reach it.",
+                        "evidence": [{"file": "server.js", "line": 3}],
+                    },
+                    4,
+                ),
+            ]
+        )
+
+    repo = Repo.from_dict(FILES)
+    first = build_report(repo, agent=agent([turn1, turn2]))
+    assert first["agent"]["checked_any"]
+
+    class Down:
+        """An agent whose provider is out of quota for every stage."""
+
+        def __init__(self):
+            self.client = None
+
+        def _failed(self, result):
+            result.stats = LoopStats(error="gemini-3.5-flash-lite: daily free quota used up (429)")
+            return result
+
+        def triage(self, repo, findings, routes):
+            from app.agent.triage import TriageResult
+
+            return self._failed(TriageResult(model="gemini-3.5-flash-lite", checked=2))
+
+        def features(self, repo, graph, scores):
+            from app.agent.features import FeatureResult
+
+            return self._failed(FeatureResult())
+
+        def fixes(self, repo, findings, targets):
+            from app.agent.fixes import FixResult
+
+            return self._failed(FixResult())
+
+    earlier = {"report": first, "when": "2026-12-10 16:07 UTC"}
+    again = build_report(repo, agent=Down(), earlier=earlier)
+    a = again["agent"]
+    assert a["carried"]["when"] == "2026-12-10 16:07 UTC" and "quota" in a["carried"]["why"]
+    assert [d["rule_id"] for d in a["dismissed"]] == [
+        d["rule_id"] for d in first["agent"]["dismissed"]
+    ]
+    sql = next(f for f in again["findings"] if f["rule_id"] == "sql-injection-concat")
+    assert (
+        sql["severity"] == "medium" and "Kept from the AI agent's check" in sql["agent"]["reason"]
+    )
+    assert again["scores"]["security"] == first["scores"]["security"]
+    md = report_markdown(again, "x", {})
+    assert (
+        "**The AI agent could not run for this scan** (gemini-3.5-flash-lite: daily free quota"
+        in md
+    )
+    assert not [r for r in collect(again, repo) if r["stage"] == "triage"]
+
+    # Without an earlier check of the same commit, the rules decide and the report says why.
+    alone = build_report(repo, agent=Down())
+    assert not alone["agent"].get("carried") and "quota" in alone["agent"]["error"]

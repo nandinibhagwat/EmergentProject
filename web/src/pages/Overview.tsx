@@ -90,6 +90,16 @@ function AgentSummary({ a }: { a: AgentRun }) {
         </p>
       ) : null}
       {a.fixes_error && <p className="callout small">The AI agent could not write fixes. Reason: {a.fixes_error}</p>}
+      {(() => {
+        const kept = ([["checking findings", a.carried], ["feature importance and links", a.features_carried], ["fixes", a.fixes_carried]] as const).filter(([, v]) => v);
+        if (kept.length === 0) return null;
+        const first = kept[0][1]!;
+        return (
+          <p className="callout small">
+            The AI agent could not run for this scan ({first.why}). It already checked this same commit on {first.when}, so its results from then are used for {kept.map(([w]) => w).join(", ")}.
+          </p>
+        );
+      })()}
       {dismissed.length > 0 && (
         <details>
           <summary>Why it dismissed {dismissed.length === 1 ? "one finding" : `${dismissed.length} findings`}</summary>

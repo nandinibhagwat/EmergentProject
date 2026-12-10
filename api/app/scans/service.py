@@ -66,8 +66,15 @@ def run_scan(
         agent = make_runner(
             settings, on_stage=lambda name: _stage(scan_id, actor, name), project=project_name
         )
+        earlier = _earlier_same_commit(actor, project_id, scan_id, sha) if agent else None
         try:
-            report = build_report(repo, osv_client=osv_client, live_runner=live_runner, agent=agent)
+            report = build_report(
+                repo,
+                osv_client=osv_client,
+                live_runner=live_runner,
+                agent=agent,
+                earlier=earlier,
+            )
         finally:
             if osv_client:
                 osv_client.close()
@@ -109,6 +116,33 @@ def run_scan(
     except Exception:
         log.exception("scan %s failed", scan_id)
         _fail(scan_id, actor, "Internal error while scanning")
+
+
+def _earlier_same_commit(actor: UUID, project_id, scan_id: UUID, sha: str | None) -> dict | None:
+    """The last finished scan of this commit whose AI agent ran: its verdicts stand in when
+    the agent cannot run now (daily quota, provider outage)."""
+    if not sha:
+        return None
+    with session_for(actor) as db:
+        rows = db.execute(
+            select(Scan.report, Scan.finished_at)
+            .where(
+                Scan.project_id == project_id,
+                Scan.status == "done",
+                Scan.commit_sha == sha,
+                Scan.id != scan_id,
+            )
+            .order_by(Scan.finished_at.desc())
+            .limit(10)
+        ).all()
+    for report, finished in rows:
+        if (
+            report
+            and (report.get("agent") or {}).get("ran")
+            and not (report.get("agent") or {}).get("carried")
+        ):
+            return {"report": report, "when": finished.strftime("%Y-%m-%d %H:%M UTC")}
+    return None
 
 
 def _decisions(report: dict, repo) -> list[dict]:

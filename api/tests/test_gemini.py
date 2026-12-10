@@ -161,7 +161,8 @@ def test_daily_quota_moves_to_the_next_model_and_errors_reach_the_report():
     )
     report = build_report(Repo.from_dict(FILES), agent=agent)
     error = report["agent"]["error"]
-    assert "429 RESOURCE_EXHAUSTED" in error and "gemini-3.5-flash-lite" in error
+    assert "daily free quota used up" in error and "gemini-3.5-flash-lite" in error
+    assert "billing" not in error and "http" not in error
     assert TEST_KEY not in json.dumps(report)
 
 
@@ -246,3 +247,15 @@ def test_provider_choice():
     assert provider(s) == "gemini"
     s.agent_enabled = False
     assert provider(s) is None
+
+
+def test_a_busy_model_after_retries_moves_to_the_next_one():
+    busy = httpx.Response(
+        503, json={"error": {"status": "UNAVAILABLE", "message": "high demand. Try later."}}
+    )
+    fake = FakeGemini([busy, busy, busy, gemini_reply([{"text": "Hi"}])])
+    client = client_for(fake, max_retries=2, fallbacks=("gemini-3.6-flash",))
+    out = client.beta.messages.create(
+        model="gemini-3.1-flash-lite", messages=[{"role": "user", "content": "x"}]
+    )
+    assert out.content[0].text == "Hi" and client.used_model == "gemini-3.6-flash"

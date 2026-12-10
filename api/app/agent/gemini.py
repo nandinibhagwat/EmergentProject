@@ -69,6 +69,21 @@ def _error_info(response: httpx.Response) -> tuple[str, str, bool]:
     return str(error.get("status", "")), message, per_day
 
 
+def _plain_error(code: int, status: str, message: str, per_day: bool) -> str:
+    """The provider's error in a few plain words, without links or billing text."""
+    if code == 429 and per_day:
+        return "daily free quota used up (429)"
+    if code == 429:
+        return "too many requests right now (429)"
+    if code >= 500:
+        return f"Google's service is busy or failing ({code})"
+    if code == 404:
+        return "model not available"
+    if code in (401, 403):
+        return "the API key was refused"
+    return f"{code} {status} {message.split('.')[0][:120]}".strip()
+
+
 def _schema(node):
     """Copy a JSON schema without the keywords Gemini rejects, with its type names in the
     API's own spelling (OBJECT, STRING, ...)."""
@@ -259,8 +274,11 @@ class GeminiClient:
             if response.status_code == 200:
                 return response.json(), None, False
             status, message, per_day = _error_info(response)
-            error = _clean(f"{model}: {response.status_code} {status} {message}", self._key)
-            log.warning("Gemini error %s", error)
+            log.warning(
+                "Gemini error %s",
+                _clean(f"{model}: {response.status_code} {status} {message}", self._key),
+            )
+            error = f"{model}: {_plain_error(response.status_code, status, message, per_day)}"
             if response.status_code == 404 or (response.status_code == 429 and per_day):
                 return None, error, True  # this model is missing or done for today
             retryable = response.status_code == 429 or response.status_code >= 500
@@ -268,7 +286,8 @@ class GeminiClient:
                 self._sleep(_retry_seconds(response, attempt))
                 attempt += 1
                 continue
-            return None, error, response.status_code == 429
+            # Still busy or rate-limited after the retries: another model may have room.
+            return None, error, retryable
 
     # --- response -----------------------------------------------------------------
 

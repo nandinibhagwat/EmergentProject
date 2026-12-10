@@ -11,7 +11,7 @@ from app.analysis.features import assign_findings, build_feature_graph, feature_
 from app.analysis.impact import predict_impact
 from app.analysis.importance import feature_importance, prioritise
 from app.analysis.live import LiveResult
-from app.analysis.model import SEVERITY_ORDER
+from app.analysis.model import SEVERITY_ORDER, Finding
 from app.analysis.models import engines
 from app.analysis.pipeline import dedupe, run_static
 from app.analysis.repo import Repo
@@ -37,9 +37,13 @@ def build_report(
     live_runner=None,
     secret_scorer=None,
     agent=None,
+    earlier: dict | None = None,
 ) -> dict:
     """`live_runner(routes, tables) -> LiveResult` runs live checks when a verified URL exists.
-    `agent` (app.agent.runner.ShipgateAgent) checks findings, judges features and writes fixes."""
+    `agent` (app.agent.runner.ShipgateAgent) checks findings, judges features and writes fixes.
+    `earlier` ({"report", "when"}) is the last finished scan of the same commit: when the agent
+    cannot run now (quota, outage), its verdicts from that scan are kept, and the report says
+    so, instead of falling back to the rules for code the agent has already judged."""
     kwargs = {"secret_scorer": secret_scorer} if secret_scorer else {}
     static = run_static(repo, osv_client=osv_client, **kwargs)
     graph = build_feature_graph(repo, static.routes)
@@ -70,7 +74,7 @@ def build_report(
 
     agent_out: dict = {"enabled": agent is not None}
     if agent is not None:
-        agent_out.update(_run_triage(agent, repo, static, graph))
+        agent_out.update(_run_triage(agent, repo, static, graph, earlier))
 
     scores = grading_for(static, live)
 
@@ -78,6 +82,14 @@ def build_report(
     feature_result = None
     if agent is not None:
         feature_result = agent.features(repo, graph, {k: v.score for k, v in importance.items()})
+        if earlier and not feature_result.importance and not feature_result.links:
+            carried = _carry_features(feature_result, earlier, set(graph.features))
+            if carried:
+                agent_out["features_carried"] = {
+                    "when": earlier["when"],
+                    "why": feature_result.stats.error or feature_result.stats.stopped,
+                }
+                feature_result.stats.error = None
         for key, judged in feature_result.importance.items():
             imp = importance[key]
             imp.signals = {**imp.signals, "model_score": imp.score}
@@ -211,6 +223,13 @@ def build_report(
     if agent is not None:
         targets = [r["finding"] for r in priorities if r["bucket"] in ("fix_now", "fix_soon")]
         fix_result = agent.fixes(repo, static.findings, targets)
+        if earlier and not fix_result.fixes and not fix_result.rejected and fix_result.stats.error:
+            if _carry_fixes(fix_result, earlier, findings_out):
+                agent_out["fixes_carried"] = {
+                    "when": earlier["when"],
+                    "why": fix_result.stats.error,
+                }
+                fix_result.stats.error = None
         _add_stats(agent_out, fix_result.stats)
         for i, fix in fix_result.fixes.items():
             f = static.findings[i]
@@ -294,13 +313,107 @@ def _engine(agent_out: dict) -> dict:
     return out
 
 
-def _run_triage(agent, repo: Repo, static, graph) -> dict:
+def _carry_triage(result, findings: list[Finding], earlier: dict) -> bool:
+    """Fill a failed triage with the verdicts the agent gave the same commit before."""
+    rep, when = earlier["report"], earlier["when"]
+    note = f"(Kept from the AI agent's check of this same commit on {when}.) "
+    before = {
+        f["fingerprint"]: f
+        for f in rep.get("findings", [])
+        if f.get("agent") and f["rule_id"] != "agent-found"
+    }
+    dismissed = {
+        (d["rule_id"], d.get("file"), d.get("line")): d
+        for d in (rep.get("agent") or {}).get("dismissed") or []
+    }
+    for i, f in enumerate(findings):
+        old = before.get(fingerprint(f.to_dict()))
+        if old:
+            result.verdicts[i] = {
+                "verdict": old["agent"]["verdict"],
+                "severity": old["severity"],
+                "reason": note + old["agent"]["reason"],
+                "evidence": old["agent"].get("evidence") or [],
+            }
+            continue
+        gone = dismissed.get((f.rule_id, f.file, f.line))
+        if gone:
+            result.verdicts[i] = {
+                "verdict": "dismiss",
+                "severity": f.severity,
+                "reason": note + gone["reason"],
+                "evidence": gone.get("evidence") or [],
+            }
+    for f in rep.get("findings", []):
+        if f["rule_id"] == "agent-found" and f.get("agent"):
+            result.new_issues.append(
+                Finding(
+                    "agent-found",
+                    f["category"],
+                    f["severity"],
+                    f["title"],
+                    f.get("detail") or "",
+                    f.get("fix") or "",
+                    file=f.get("file"),
+                    line=f.get("line"),
+                    confidence=f.get("confidence", 0.8),
+                    agent={**f["agent"], "reason": note + f["agent"]["reason"]},
+                )
+            )
+    return bool(result.verdicts or result.new_issues)
+
+
+def _carry_features(result, earlier: dict, keys: set[str]) -> bool:
+    """Fill failed feature judgements with the agent's scores and links for this commit."""
+    feats = [f for f in earlier["report"].get("features", []) if f["key"] in keys]
+    note = f" (Kept from the AI agent's check of this same commit on {earlier['when']}.)"
+    for f in feats:
+        if f.get("importance_by") == "agent" and f.get("importance_reasons"):
+            judged = f.get("importance_agent") or {}
+            result.importance[f["key"]] = {
+                "score": f["importance"],
+                "reason": f["importance_reasons"][0] + note,
+                "evidence": [],
+                **{k: judged.get(k) for k in ("handles", "reach", "points")},
+            }
+        for link in f.get("impact", []):
+            if link.get("by") == "agent" and link["feature"] in keys:
+                result.links[(f["key"], link["feature"])] = {
+                    "probability": link["probability"],
+                    "reason": (link.get("reasons") or [""])[0] + note,
+                    "evidence": [],
+                }
+    return bool(result.importance or result.links)
+
+
+def _carry_fixes(result, earlier: dict, findings_out: list[dict]) -> bool:
+    """Keep the fixes written for this commit before, matched to findings by fingerprint."""
+    index = {d["fingerprint"]: i for i, d in enumerate(findings_out)}
+    keep = {"summary", "diff", "files", "verified", "check", "attempts", "history", "follow_up"}
+    for fix in earlier["report"].get("fixes", []):
+        i = index.get(fix.get("fingerprint"))
+        if i is not None:
+            result.fixes[i] = {
+                **{k: fix.get(k) for k in keep},
+                "check": f"{fix.get('check') or ''} (Written for this same commit on "
+                f"{earlier['when']}.)".strip(),
+            }
+    return bool(result.fixes)
+
+
+def _run_triage(agent, repo: Repo, static, graph, earlier: dict | None = None) -> dict:
     """Let the AI agent confirm, downgrade or dismiss each finding and add what the
     rules missed, then redo the deploy checks so they count only what it kept."""
     from app.agent.triage import apply_verdicts
     from app.analysis import deploy
 
     result = agent.triage(repo, static.findings, static.routes)
+    carried = None
+    if earlier and not result.verdicts and not result.new_issues and result.stats.error:
+        if _carry_triage(result, static.findings, earlier):
+            carried = {"when": earlier["when"], "why": result.stats.error}
+            result.model = (earlier["report"].get("agent") or {}).get("model") or result.model
+            result.stats.error = None
     kept, dismissed = apply_verdicts(static.findings, result)
     assign_findings(graph, result.new_issues, repo)
     code_findings = [f for f in kept if f.category != "deploy"]
@@ -308,7 +421,9 @@ def _run_triage(agent, repo: Repo, static, graph) -> dict:
     static.findings = dedupe(code_findings + deploy.checks_to_findings(static.checks))
     verdicts = [v["verdict"] for v in result.verdicts.values()]
     out = {
-        "model": getattr(agent.client, "used_model", None) or result.model,
+        "model": result.model
+        if carried
+        else getattr(agent.client, "used_model", None) or result.model,
         "checked": result.checked,
         "checked_any": bool(result.verdicts or result.new_issues),
         "confirmed": verdicts.count("confirm"),
@@ -318,6 +433,7 @@ def _run_triage(agent, repo: Repo, static, graph) -> dict:
         "unchecked": result.checked - len(result.verdicts),
         "stopped": result.stats.stopped,
         "error": result.stats.error,
+        "carried": carried,
     }
     _add_stats(out, result.stats)
     return out

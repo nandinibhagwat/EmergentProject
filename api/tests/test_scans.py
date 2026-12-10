@@ -382,3 +382,25 @@ def test_agent_decisions_are_stored_and_judged(signed_up, monkeypatch):
     assert other.get(f"/api/scans/{scan_id}/decisions").status_code == 404
     r = other.put(f"/api/scans/{scan_id}/decisions/{got[1]['id']}", json={"verdict": "accept"})
     assert r.status_code == 404
+
+
+def test_earlier_scan_of_the_same_commit_is_found(signed_up):
+    from app.scans.service import _earlier_same_commit
+
+    c, user = signed_up()
+    p = _project(c)
+    first = c.post(f"/api/projects/{p['id']}/scans", json={}).json()["id"]
+    drain(clean_app)
+    actor = c.get("/api/auth/me").json()["id"]
+    assert _earlier_same_commit(actor, p["id"], None, "abc123") is None  # the agent never ran
+    with session_for(actor) as db:
+        db.execute(
+            text(
+                "UPDATE scans SET report = jsonb_set(report, '{agent}', '{\"ran\": true}') "
+                "WHERE id = :id"
+            ),
+            {"id": first},
+        )
+    found = _earlier_same_commit(actor, p["id"], None, "abc123")
+    assert found and found["report"]["agent"]["ran"] and found["when"].endswith("UTC")
+    assert _earlier_same_commit(actor, p["id"], None, "other-sha") is None

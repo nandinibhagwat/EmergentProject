@@ -118,6 +118,9 @@ export type AgentRun = {
   fixes_verified?: number;
   features_error?: string | null;
   fixes_error?: string | null;
+  carried?: { when: string; why: string } | null;
+  features_carried?: { when: string; why: string } | null;
+  fixes_carried?: { when: string; why: string } | null;
   links_error?: string | null;
   fixes_rejected?: { title: string; why: string; history?: string[] }[];
   decisions_logged?: number;

@@ -82,6 +82,24 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
         if fixes_error:
             w("")
             w(f"**The AI agent could not write fixes.** Reason: {fixes_error}")
+        a = report.get("agent") or {}
+        carried = [
+            (what, a[key])
+            for key, what in (
+                ("carried", "checking findings"),
+                ("features_carried", "feature importance and links"),
+                ("fixes_carried", "fixes"),
+            )
+            if a.get(key)
+        ]
+        if carried:
+            first = carried[0][1]
+            w("")
+            w(
+                f"**The AI agent could not run for this scan** ({first['why']}). It already "
+                f"checked this same commit on {first['when']}, so its results from then are "
+                "used for " + ", ".join(what for what, _ in carried) + "."
+            )
         w("")
     agent = report.get("agent") or {}
     if agent.get("ran"):
