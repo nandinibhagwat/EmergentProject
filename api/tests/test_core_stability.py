@@ -578,3 +578,34 @@ def test_parameterising_the_only_query_is_allowed():
         "pool.query('SELECT * FROM orders WHERE id = 1')",
     )
     assert behaviour_problems(Repo.from_dict({"s.js": js_old}), {"s.js": js_bad})
+
+
+def test_keys_under_any_name_are_masked_before_the_model_sees_them():
+    from app.agent.loop import MASK, mask_secrets
+
+    key = "Zq8vR2mXk4Lp9TnB7wYc3HdF6sJa1GeU"  # random-looking test value
+    hexkey = "9f2c4e6a8b0d1f3e5a7c9b2d4f6e8a0c"
+    src = "\n".join(
+        [
+            f"const bookingsConfig = {{ cookieName: 'x.sid', sessionKey: '{key}' }};",
+            f'hmac = "{key}"',
+            f"const material = '{key}';",
+            f'SIGNING_KEY = "{hexkey}"',
+            f"const unnamed = ['{key}'];",
+            "import x from 'react-dom/client-side-rendering';",
+            "const url = 'https://api.example.com/v1/bookings/list';",
+            "const name = 'very_long_descriptive_identifier_name';",
+            "const ok = `${base}/bookings/${bookingId}/cancel-reservation`;",
+        ]
+    )
+    out = mask_secrets("config.js", src)
+    assert key not in out and hexkey not in out
+    assert out.count(MASK) == 5
+    assert "cookieName: 'x.sid'" in out and "sessionKey: '[masked]'" in out
+    for kept in (
+        "react-dom/client-side-rendering",
+        "https://api.example.com/v1/bookings/list",
+        "very_long_descriptive_identifier_name",
+        "${bookingId}/cancel-reservation",
+    ):
+        assert kept in out
