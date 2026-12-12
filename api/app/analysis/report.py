@@ -445,6 +445,8 @@ def _run_triage(agent, repo: Repo, static, graph, earlier: dict | None = None) -
         "dismissed": dismissed,
         "found": len(result.new_issues),
         "unchecked": result.checked - len(result.verdicts),
+        "files_to_review": result.to_review,
+        "files_reviewed": result.reviewed,
         "stopped": result.stats.stopped,
         "error": result.stats.error,
         "carried": carried,

@@ -8,6 +8,8 @@ reports serious issues the rules missed, again only with cited lines.
 """
 
 import json
+import re
+import time
 from dataclasses import dataclass, field
 
 from app.agent.loop import (  # noqa: F401  (mask_secrets is re-exported)
@@ -29,6 +31,19 @@ TRIAGED_SEVERITIES = ("critical", "high", "medium")
 # lower the severity, but it cannot make the advisory disappear.
 NEVER_DISMISSED = {"deps-vulnerable"}
 MAX_NEW_ISSUES = 10
+# Coverage: on a big project the agent reads a few files and stops, so problems in the
+# files it never opened are missed. After the first pass, every file that answers
+# requests, holds a candidate or writes to the page and is still unread is handed to
+# the agent a few at a time. The agent still makes every decision.
+COVERAGE_BATCH = 3
+MAX_COVERAGE_FILES = 30
+COVERAGE_TURNS = 12
+FIRST_PASS_SHARE = 0.6  # of the time budget, when coverage work is waiting
+PAGE_WRITE = re.compile(
+    r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML|v-html"
+    r"|render_template_string|Markup\(|\|\s*safe\b|mark_safe|res\.send\(|\.html\("
+)
+TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec|e2e|fixtures?)/|[._-](test|spec)\.\w+$")
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 
 SYSTEM = f"""You are the security reviewer. Static rules have flagged candidate issues in a \
@@ -107,6 +122,9 @@ class TriageResult:
     verdicts: dict[int, dict] = field(default_factory=dict)
     new_issues: list[Finding] = field(default_factory=list)
     stats: LoopStats = field(default_factory=LoopStats)
+    # files the coverage pass required, and how many of them the agent actually read
+    to_review: int = 0
+    reviewed: int = 0
 
 
 def candidates(findings: list[Finding], limit: int) -> list[int]:
@@ -179,21 +197,125 @@ def run_triage(
         "candidates": [_brief(i, findings[i]) for i in todo],
     }
     task = "Triage the candidates, then investigate." if investigate else "Triage the candidates."
+    system = scanned_app(project) + "\n\n" + SYSTEM
+    tool_list = TOOLS if investigate else [t for t in TOOLS if t["name"] != "report_issue"]
+    review = coverage_files(repo, findings, todo, routes or []) if investigate else []
+    result.to_review = len(review)
+    started = time.monotonic()
     result.stats = run_loop(
         client,
         model=model,
         effort=effort,
-        system=scanned_app(project) + "\n\n" + SYSTEM,
-        tools=TOOLS if investigate else [t for t in TOOLS if t["name"] != "report_issue"],
+        system=system,
+        tools=tool_list,
         first_message=f"{task} Repository files, routes and candidates:\n"
         + json.dumps(overview, indent=1),
         handle_tool=handle,
         finished=lambda: not investigate and allowed <= result.verdicts.keys(),
         max_turns=max_turns,
-        time_budget_s=time_budget_s,
+        time_budget_s=time_budget_s * (FIRST_PASS_SHARE if review else 1),
         fallbacks=fallbacks,
     )
+    if review and not result.stats.error:
+        _cover(
+            client,
+            tools,
+            review,
+            todo,
+            findings,
+            result,
+            model,
+            effort,
+            system,
+            tool_list,
+            handle,
+            time_budget_s - (time.monotonic() - started),
+            fallbacks,
+        )
+    result.reviewed = sum(1 for f in review if f in tools.seen)
     return result
+
+
+def coverage_files(
+    repo: Repo, findings: list[Finding], todo: list[int], routes: list[Route]
+) -> list[str]:
+    """Files the agent must have read before triage is done: those holding a candidate,
+    those that answer requests, and those that write to the page. Tests are left out."""
+    ordered: list[str] = []
+
+    def add(path: str | None) -> None:
+        if path and path in repo.files and path not in ordered and not TEST_FILE.search(path):
+            ordered.append(path)
+
+    for i in todo:
+        add(findings[i].file)
+    for r in routes:
+        add(r.file)
+    for path, text in sorted(repo.files.items()):
+        if path.endswith((".js", ".jsx", ".ts", ".tsx", ".vue", ".py", ".html", ".svelte")):
+            if PAGE_WRITE.search(text):
+                add(path)
+    return ordered[:MAX_COVERAGE_FILES]
+
+
+def _cover(
+    client,
+    tools,
+    review,
+    todo,
+    findings,
+    result,
+    model,
+    effort,
+    system,
+    tool_list,
+    handle,
+    budget_s,
+    fallbacks,
+) -> None:
+    """Hand the unread files to the agent a few at a time until all are read or time runs
+    out. Each batch also lists the candidates in those files that still have no verdict."""
+    deadline = time.monotonic() + budget_s
+    skipped: set[str] = set()
+    while True:
+        unread = [f for f in review if f not in tools.seen and f not in skipped]
+        left = deadline - time.monotonic()
+        if not unread or left < 20:
+            return
+        batch = unread[:COVERAGE_BATCH]
+        open_ids = [
+            _brief(i, findings[i])
+            for i in todo
+            if i not in result.verdicts and findings[i].file in batch
+        ]
+        message = (
+            "Coverage pass. Read each of these files with read_file, all of it: "
+            + ", ".join(batch)
+            + ". Report every serious problem the rules missed in them with report_issue. "
+            + (
+                "Record a verdict for each of these candidates: " + json.dumps(open_ids)
+                if open_ids
+                else ""
+            )
+            + " Then reply with one sentence and stop."
+        )
+        stats = run_loop(
+            client,
+            model=model,
+            effort=effort,
+            system=system,
+            tools=tool_list,
+            first_message=message,
+            handle_tool=handle,
+            max_turns=COVERAGE_TURNS,
+            time_budget_s=left,
+            fallbacks=fallbacks,
+        )
+        result.stats.add(stats)
+        if stats.error:  # quota or outage: keep what was found, stop asking
+            result.stats.stopped = f"coverage stopped: {stats.error}"
+            return
+        skipped.update(f for f in batch if f not in tools.seen)  # so the loop always ends
 
 
 def _record(

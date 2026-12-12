@@ -633,3 +633,50 @@ def test_same_title_elsewhere_in_the_file_is_a_second_issue():
     later = {**args, "evidence": [{"file": "app/r.py", "line": 50}]}
     msg, err = _report(tools, later, result, seen, [], set())
     assert not err and len(result.new_issues) == 2
+
+
+def test_triage_coverage_hands_unread_files_to_the_agent():
+    from types import SimpleNamespace as NS
+
+    from app.agent.triage import coverage_files, run_triage
+    from app.analysis.model import Route
+
+    files = {
+        "app/routes/a.js": "app.get('/a', (req, res) => res.send('ok'))\n",
+        "app/routes/b.js": "app.get('/b', (req, res) => res.send('ok'))\n",
+        "app/view.js": "el.innerHTML = location.hash\n",
+        "app/util.js": "export const add = (a, b) => a + b\n",
+        "tests/a.test.js": "el.innerHTML = 'x'\n",
+    }
+    repo = Repo.from_dict(files)
+    routes = [
+        Route("GET", "/a", "app/routes/a.js", 1, "express", False),
+        Route("GET", "/b", "app/routes/b.js", 1, "express", False),
+    ]
+    review = coverage_files(repo, [], [], routes)
+    assert review == ["app/routes/a.js", "app/routes/b.js", "app/view.js"]
+
+    asked = []
+
+    def create(**kw):
+        text = kw["messages"][0]["content"]
+        asked.append(text)
+        if text.startswith("Coverage pass") and len(kw["messages"]) == 1:
+            path = text.split(": ", 1)[1].split(",")[0].split(".")[0] + ".js"
+            block = NS(type="tool_use", id=f"r{len(asked)}", name="read_file", input={"path": path})
+            return NS(
+                content=[block],
+                stop_reason="tool_use",
+                usage=NS(input_tokens=1, output_tokens=1, cache_read_input_tokens=0),
+            )
+        return NS(
+            content=[NS(type="text", text="Done.")],
+            stop_reason="end_turn",
+            usage=NS(input_tokens=1, output_tokens=1, cache_read_input_tokens=0),
+        )
+
+    client = NS(beta=NS(messages=NS(create=create)))
+    result = run_triage(client, repo, [], routes=routes, fallbacks=False, time_budget_s=300)
+    passes = [t for t in asked if t.startswith("Coverage pass")]
+    assert len(passes) >= 2 and "app/routes/a.js" in passes[0]
+    assert result.to_review == 3 and 1 <= result.reviewed <= 3

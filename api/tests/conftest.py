@@ -99,3 +99,11 @@ def signed_up(make_client):
         return c, email
 
     return _make
+
+
+@pytest.fixture(autouse=True)
+def no_triage_coverage_pass(request, monkeypatch):
+    """Scripted agents play back a fixed list of answers per stage; the triage coverage
+    pass would use up answers meant for later stages. Its own tests turn it back on."""
+    if "coverage" not in request.node.name:
+        monkeypatch.setattr("app.agent.triage.MAX_COVERAGE_FILES", 0)
