@@ -609,3 +609,27 @@ def test_keys_under_any_name_are_masked_before_the_model_sees_them():
         "${bookingId}/cancel-reservation",
     ):
         assert kept in out
+
+
+def test_same_title_elsewhere_in_the_file_is_a_second_issue():
+    from app.agent.loop import RepoTools
+    from app.agent.triage import TriageResult, _report
+
+    repo = Repo.from_dict({"app/r.py": "a = 1\n" * 60})
+    tools = RepoTools(repo)
+    tools.read_file("app/r.py", 1, 60)
+    result, seen = TriageResult(model="m", checked=1), set()
+    args = {
+        "title": "SQL built from request input",
+        "category": "security",
+        "severity": "high",
+        "detail": "d",
+        "fix": "f",
+        "evidence": [{"file": "app/r.py", "line": 10}],
+    }
+    assert not _report(tools, args, result, seen, [], set())[1]
+    msg, err = _report(tools, args, result, seen, [], set())
+    assert err and "Already reported" in msg
+    later = {**args, "evidence": [{"file": "app/r.py", "line": 50}]}
+    msg, err = _report(tools, later, result, seen, [], set())
+    assert not err and len(result.new_issues) == 2

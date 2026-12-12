@@ -154,7 +154,7 @@ def run_triage(
     if not todo and not investigate:
         return result
     allowed = set(todo)
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, int]] = set()
 
     def handle(name: str, args: dict) -> tuple[str, bool]:
         out = tools.dispatch(name, args)
@@ -264,7 +264,7 @@ def _report(
     tools: RepoTools,
     args: dict,
     result: TriageResult,
-    seen: set[tuple[str, str]],
+    seen: set[tuple[str, str, int]],
     findings: list[Finding] | None = None,
     allowed: set[int] | None = None,
 ) -> tuple[str, bool]:
@@ -281,7 +281,9 @@ def _report(
             "have read." + tools.unseen_note(args.get("evidence")),
             True,
         )
-    key = (title.lower(), evidence[0]["file"])
+    # Same title in the same file is a different problem when it is elsewhere in the
+    # file; reports close to an earlier one are caught by _already_known below.
+    key = (title.lower(), evidence[0]["file"], evidence[0]["line"])
     if key in seen:
         return "Already reported.", True
     known = _already_known(
