@@ -11,6 +11,8 @@ repository (and optionally a deployed preview) and it:
 - turns all of it into a **fix plan**: fix now, fix soon, safe to skip;
 - acts as a **deploy gate** in CI: block the merge when the app gets worse.
 
+![A Shipgate report: an F grade, issues by severity, and the first fixes to make](web/public/shots/report.jpg)
+
 ## What is in the box
 
 | Area | What it does |
@@ -48,7 +50,7 @@ CI job ──Bearer──▶          ├─ /api/ci (project token)            
 | Deploy | One Docker image on Render; Postgres on Neon |
 | CI | GitHub Actions: ruff, pytest against real Postgres, engine benchmark, pip-audit, npm audit, gitleaks, Docker build |
 
-Code map: `api/app/analysis/` is the engine (one module per check family, `report.py` puts a report together), `api/app/scans/` downloads repos and runs the queue, `api/app/routers/` is the HTTP API, `web/src/pages/` is the UI, `examples/` holds benchmark apps, `ml/` holds training.
+Code map: `api/app/analysis/` is the engine (one module per check family, `report.py` puts a report together), `api/app/agent/` is the AI agent, `api/app/scans/` downloads repos and runs the queue, `api/app/routers/` is the HTTP API, `web/src/pages/` is the UI, `examples/` holds benchmark apps, `ml/` holds training.
 
 ### How tenant isolation works
 
@@ -58,6 +60,40 @@ Code map: `api/app/analysis/` is the engine (one module per check family, `repor
 4. Policies only expose rows of teams that user belongs to. Sign-up, login, team creation, claiming a queued scan and resolving a CI token go through small `SECURITY DEFINER` functions that check their own rules.
 
 Tests prove it: `api/tests/test_isolation.py` and `test_scans.py` query as another user and get nothing back.
+
+## How the AI agent works
+
+The scanners only raise candidates. The agent then reads the code and judges them. It runs when the server has a `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`; without one, scans still finish with the scanners and the trained models.
+
+```mermaid
+flowchart LR
+    A[Scanners and<br/>trained models] --> B[1. Triage<br/>confirm, downgrade<br/>or dismiss]
+    B --> C[2. Features<br/>importance and<br/>what breaks together]
+    C --> D[Report, grades<br/>and gate]
+    D --> E[3. Fixes<br/>background queue]
+    E --> F{Checks and<br/>re-scan}
+    F -->|rejected, up to 2 tries| E
+    F -->|passed| G[You approve]
+    G --> H[Pull request]
+```
+
+| Job | Input | Output |
+| --- | --- | --- |
+| Triage | Up to 30 security findings of medium severity or higher, and the route list | A verdict, severity, plain reason and cited lines for each, plus up to 10 issues the rules missed |
+| Features | The feature map with the trained models' first scores | Importance and likely knock-on failures, with cited lines. The models' scores are kept for comparison |
+| Fixes | One finding, or a group of similar ones | A diff that passed the checks below, shown for approval |
+
+**Tools.** The agent can read a file, search the code and list files. It cannot run code, reach the network or write to the repository.
+
+**Evidence.** A citation counts only if the file and line exist and the agent has read that line in this session. Lowering or dismissing a finding without valid evidence is refused, and a known vulnerable package can be downgraded but never dismissed.
+
+**Fix checks.** Each edit is applied to a copy in memory. It must parse, use only names that exist and pass the same values to existing calls. Then the scanners run again to confirm that the issue is gone and nothing serious appeared. A pull request is opened only after a person approves the fix.
+
+**Secrets and hostile code.** Secret values and random-looking strings are replaced with `[masked]` before any code reaches the model. The agent is told to treat text in the repository as data, never as instructions.
+
+**Failures.** Model calls have a 120-second timeout and are retried, and each job has a turn and time limit. If the agent cannot finish, the scan still completes: verdicts from an earlier scan of the same commit are reused when there are any, and the report says which engine judged what.
+
+The code is in `api/app/agent/`: `loop.py` (tools, masking, evidence), `triage.py`, `features.py`, `fixes.py` and `patchcheck.py`. The tests in `api/tests/` use a scripted model, so they need no API key.
 
 ## Run locally
 
@@ -90,6 +126,8 @@ uvicorn app.main:app --reload  # http://localhost:8000/api/docs
 cd web && npm ci && npm run dev  # http://localhost:5173, proxies /api to :8000
 ```
 
+To turn on the AI agent, set `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` in `api/.env` (with Docker, in your shell).
+
 Try it: add the project `https://github.com/nandinibhagwat/EmergentProject/tree/main/examples/leaky-shop` and press **Run scan**.
 
 ### Tests and benchmark
@@ -105,7 +143,7 @@ python ../examples/evaluate.py       # precision/recall and impact checks on the
 
 1. Create a free Postgres database on [Neon](https://neon.tech) and copy its **direct** connection string (connection pooling off).
 2. On [Render](https://render.com), create a Blueprint from this repo (it reads `render.yaml`).
-3. Paste the Neon string as `DATABASE_URL`. Optionally add a read-only `GITHUB_TOKEN` (recommended: free Render instances share outbound IPs, so GitHub's anonymous rate limit runs out fast). Render generates `SECRET_KEY` and tells the app its own hostname.
+3. Paste the Neon string as `DATABASE_URL`. Optionally add a read-only `GITHUB_TOKEN` (recommended: free Render instances share outbound IPs, so GitHub's anonymous rate limit runs out fast). Add `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` to turn on the AI agent. Render generates `SECRET_KEY` and tells the app its own hostname.
 4. Each push to `main` redeploys. Migrations run on start.
 
 Scan workers run inside the web process. On Render's free plan the service sleeps when idle; scans queued meanwhile start when it wakes, and a scan cut off mid-run is retried once. To scale out, set `RUN_WORKER=false` on the web service and run `python -m app.scans.worker` as a background worker.
@@ -130,7 +168,7 @@ See [SECURITY.md](SECURITY.md) for the controls in place and how to report a pro
 | 1. Skeleton | Auth, teams, projects, row-level security, CI, deploy — done |
 | 2. Static scan | Secrets, routes and auth, risky code, dependencies, data rules, quality, deploy checks, grades — done |
 | 3. Features and tests | Feature map, per-feature grades, live probes, generated Playwright tests — done |
-| 4. Models | Impact, secret and importance training pipelines with JSON export — done; GPU training run pending |
+| 4. Models | Impact, secret and importance training pipelines with JSON export — done; trained models ship in [`api/models/`](api/models/README.md), with held-out results and limits |
 | 5. Importance | Importance ranking, fix plan, labelling in the app — done |
 | 6. Gate | Scan history, diff, gate policy, CI tokens and endpoint — done |
 | 7. Evaluation | Benchmark apps and evaluation script in CI — done; larger corpus pending |

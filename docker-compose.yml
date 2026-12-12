@@ -24,6 +24,9 @@ services:
       DATABASE_URL: postgresql+psycopg://shipgate_owner:local-dev-only@db:5432/shipgate
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in your shell or .env}
       ALLOWED_HOSTS: localhost,127.0.0.1
+      # Optional: either key turns on the AI agent.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports:
       - "127.0.0.1:8000:8000"
 
