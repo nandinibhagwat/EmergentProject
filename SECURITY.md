@@ -24,7 +24,7 @@ Shipgate will hold other people's source code, so it is built to the same bar it
 | Found secrets | Reports store only a redacted prefix and length of any secret found, never the value |
 | Live checks | Only on a preview URL whose owner served a per-project token at `/.well-known/shipgate-verify.txt`; read-only GET requests, capped in number, size and time, through the SSRF guard; changing the URL drops the verification |
 | CI tokens | Random 256-bit `sg_` tokens shown once, stored as SHA-256 hashes, scoped to one project and to starting and reading scans; revocable; only owners and admins can create them |
-| Abuse limits | One running scan per project, 60 scans per team per day, stale scans retried once then failed |
+| Abuse limits | One running scan per project, 60 scans per team per day, 50 requested AI fixes per person per day, stale scans retried once then failed |
 
 ## Known limits
 

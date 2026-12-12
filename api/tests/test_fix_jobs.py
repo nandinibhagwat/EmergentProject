@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from app.agent.runner import ShipgateAgent
 from app.analysis.repo import Repo
@@ -216,6 +216,47 @@ def test_generate_fix_puts_a_request_ahead_and_needs_the_agent(signed_up, monkey
     assert (
         other.post(f"/api/scans/{scan_id}/findings/{target['fingerprint']}/fix").status_code == 404
     )
+
+
+def test_generate_fix_has_a_daily_limit_per_person(signed_up, monkeypatch):
+    c, _ = signed_up()
+    scan_id = _scan(c, _project(c), monkeypatch, files())
+    monkeypatch.setattr("app.routers.fix_jobs.provider", lambda s: "gemini")
+    monkeypatch.setattr(jobs.get_settings(), "fix_requests_per_user_per_day", 2)
+    report = c.get(f"/api/scans/{scan_id}").json()["report"]
+    target = next(f["fingerprint"] for f in report["findings"] if "SQL" in f["title"])
+
+    def ask(client=c, scan=scan_id, fingerprint=target):
+        return client.post(f"/api/scans/{scan}/findings/{fingerprint}/fix")
+
+    def fail():
+        # As the table owner: row-level security hides the jobs from an anonymous session.
+        engine = create_engine(jobs.get_settings().database_url)
+        with engine.begin() as db:
+            changed = db.execute(
+                text("UPDATE fix_jobs SET status = 'failed' WHERE scan_id = :s"), {"s": scan_id}
+            )
+        engine.dispose()
+        assert changed.rowcount
+
+    # Pressing the button again while the fix is queued starts nothing and costs nothing.
+    assert [ask().status_code for _ in range(4)] == [202] * 4
+    fail()
+    assert ask().status_code == 202  # asking again after a failure is a second run
+    fail()
+    refused = ask()
+    assert refused.status_code == 429 and "limit" in refused.json()["detail"]
+    statuses = [
+        j["status"]
+        for j in c.get(f"/api/scans/{scan_id}/fix-jobs").json()
+        if j["fingerprint"] == target
+    ]
+    assert statuses == ["failed"]
+
+    # Someone else's requests are not affected.
+    other, _ = signed_up()
+    theirs = _scan(other, _project(other), monkeypatch, files())
+    assert ask(other, theirs).status_code == 202
 
 
 def test_alike_issues_are_fixed_in_one_run_and_one_patch(signed_up, monkeypatch):

@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     # as each is ready. "Generate fix" on any finding adds it to the front of the queue.
     fix_queue_enabled: bool = True
     fix_budget_per_scan: int = 5  # automatic AI fix runs per scan (a group of alike issues is one)
+    fix_requests_per_user_per_day: int = 50  # "Generate fix" runs one person can start
     fix_group_max: int = 5  # alike issues fixed together in one AI run and one patch
     fix_time_budget_seconds: int = 180
     fix_job_timeout_minutes: int = 10

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent.runner import provider
-from app.autofix.jobs import fixable, fixed_fingerprints, request_fix
+from app.autofix.jobs import FixLimitReached, fixable, fixed_fingerprints, request_fix
 from app.config import get_settings
 from app.deps import user_db
 from app.models import FixJob, Project, Scan
@@ -50,7 +50,13 @@ def generate_fix(
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="The AI agent is off: no model API key is set."
         )
-    job = request_fix(db, scan, fingerprint, request.state.user.id)
+    try:
+        job = request_fix(db, scan, fingerprint, request.state.user.id)
+    except FixLimitReached:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="You have reached today's limit for generated fixes. Try again tomorrow.",
+        ) from None
     return _job_out(job)
 
 

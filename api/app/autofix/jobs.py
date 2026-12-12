@@ -4,7 +4,8 @@ alike findings) per job, so no issue is left out for lack of time in the scan.
 - After a scan, the most important findings are queued automatically (fix now, then
   fix soon, by priority: severity x feature importance x confidence), up to a per-scan
   budget of AI runs.
-- "Generate fix" on any finding queues it ahead of the automatic jobs, with no budget.
+- "Generate fix" on any finding queues it ahead of the automatic jobs, outside the scan's
+  budget but within a daily limit per person, since every run costs model calls.
 - A fix already written for the same finding at the same commit (in any earlier scan)
   is reused without calling the model.
 - Alike findings (same rule, same file) are fixed in one AI run, and when every one of
@@ -18,10 +19,10 @@ and approval key, before it is written into the report.
 import logging
 import threading
 from dataclasses import fields
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select, text, update
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.agent import tradeoffs
@@ -31,7 +32,7 @@ from app.analysis.model import Finding
 from app.analysis.repo import Repo
 from app.config import get_settings
 from app.db import session_for
-from app.models import AgentDecision, FixJob, Project, Scan
+from app.models import AgentDecision, AuditEvent, FixJob, Project, Scan
 
 log = logging.getLogger("shipgate.fixjobs")
 
@@ -134,12 +135,39 @@ def queue_after_scan(db, scan_id: UUID, team_id: UUID, actor: UUID, report: dict
     return {"queued": len(jobs), "budget": s.fix_budget_per_scan, "beyond_budget": left}
 
 
+class FixLimitReached(Exception):
+    """This person has started as many fixes today as the deployment allows."""
+
+
+def _count_request(db, team_id: UUID, fingerprint: str, actor: UUID) -> None:
+    """Record one requested run in the audit log, or refuse it at the daily limit. Asking
+    again after a failure is a new run, so requests are counted, not jobs."""
+    today = db.scalar(
+        select(func.count())
+        .select_from(AuditEvent)
+        .where(
+            AuditEvent.user_id == actor,
+            AuditEvent.action == "fix.request",
+            AuditEvent.created_at > datetime.now(UTC) - timedelta(days=1),
+        )
+    )
+    if today >= get_settings().fix_requests_per_user_per_day:
+        raise FixLimitReached
+    db.execute(
+        insert(AuditEvent).values(
+            team_id=team_id, user_id=actor, action="fix.request", detail=fingerprint
+        )
+    )
+
+
 def request_fix(db, scan: Scan, fingerprint: str, actor: UUID) -> FixJob:
-    """Queue a fix a person asked for, ahead of the automatic ones. Idempotent."""
+    """Queue a fix a person asked for, ahead of the automatic ones. Idempotent.
+    Raises FixLimitReached when it would start one run too many."""
     job = db.scalar(
         select(FixJob).where(FixJob.scan_id == scan.id, FixJob.fingerprint == fingerprint)
     )
     if job is None:
+        _count_request(db, scan.team_id, fingerprint, actor)
         job = FixJob(
             team_id=scan.team_id,
             scan_id=scan.id,
@@ -150,6 +178,7 @@ def request_fix(db, scan: Scan, fingerprint: str, actor: UUID) -> FixJob:
         )
         db.add(job)
     elif job.status in ("failed", "skipped") or (job.status == "queued" and job.kind == "auto"):
+        _count_request(db, scan.team_id, fingerprint, actor)
         job.status, job.kind, job.note, job.attempts = "queued", "on_demand", None, 0
         job.created_by, job.finished_at = actor, None
     db.flush()
