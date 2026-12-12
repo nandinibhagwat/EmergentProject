@@ -128,6 +128,19 @@ cd web && npm ci && npm run dev  # http://localhost:5173, proxies /api to :8000
 
 To turn on the AI agent, set `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` in `api/.env` (with Docker, in your shell).
 
+The settings you are most likely to change; [`.env.example`](.env.example) lists the rest:
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Postgres connection string of the owner role |
+| `SECRET_KEY` | Signs sessions; at least 32 characters |
+| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` | Either one turns on the AI agent |
+| `GITHUB_TOKEN` | Read-only token for private repositories and higher rate limits |
+| `RUN_WORKER` | `false` to run the scan workers as a separate process |
+| `FIX_REQUESTS_PER_USER_PER_DAY` | Limit on requested AI fixes, `50` by default |
+
+Outside production, the interactive API reference is at `/api/docs`.
+
 Try it: add the project `https://github.com/nandinibhagwat/EmergentProject/tree/main/examples/leaky-shop` and press **Run scan**.
 
 ### Tests and benchmark
