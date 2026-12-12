@@ -646,6 +646,7 @@ def test_triage_coverage_hands_unread_files_to_the_agent():
         "app/routes/b.js": "app.get('/b', (req, res) => res.send('ok'))\n",
         "app/view.js": "el.innerHTML = location.hash\n",
         "app/util.js": "export const add = (a, b) => a + b\n",
+        "app/auth.js": "export const t = jwt.sign(user, KEY)\n",
         "tests/a.test.js": "el.innerHTML = 'x'\n",
     }
     repo = Repo.from_dict(files)
@@ -654,7 +655,7 @@ def test_triage_coverage_hands_unread_files_to_the_agent():
         Route("GET", "/b", "app/routes/b.js", 1, "express", False),
     ]
     review = coverage_files(repo, [], [], routes)
-    assert review == ["app/routes/a.js", "app/routes/b.js", "app/view.js"]
+    assert review == ["app/routes/a.js", "app/routes/b.js", "app/auth.js", "app/view.js"]
 
     asked = []
 
@@ -679,4 +680,4 @@ def test_triage_coverage_hands_unread_files_to_the_agent():
     result = run_triage(client, repo, [], routes=routes, fallbacks=False, time_budget_s=300)
     passes = [t for t in asked if t.startswith("Coverage pass")]
     assert len(passes) >= 2 and "app/routes/a.js" in passes[0]
-    assert result.to_review == 3 and 1 <= result.reviewed <= 3
+    assert result.to_review == 4 and 1 <= result.reviewed <= 4

@@ -118,7 +118,7 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             + (
                 f" It read {agent.get('files_reviewed', 0)} of the "
                 f"{plural(agent['files_to_review'], 'file')} that answer requests, hold a "
-                "finding or write to the page."
+                "finding, handle keys or logins, or write to the page."
                 if agent.get("files_to_review")
                 else ""
             )

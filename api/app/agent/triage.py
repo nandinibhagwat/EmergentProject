@@ -43,6 +43,12 @@ PAGE_WRITE = re.compile(
     r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|dangerouslySetInnerHTML|v-html"
     r"|render_template_string|Markup\(|\|\s*safe\b|mark_safe|res\.send\(|\.html\("
 )
+# Files that handle keys, logins or sessions: where hard-coded secrets and weak auth live.
+KEYS_AND_LOGINS = re.compile(
+    r"jwt\.(sign|verify|encode|decode)|createHmac|hmac\.new|bcrypt|argon2|passport\."
+    r"|express-session|session\(\{|SECRET_KEY|signing_?key|login|authenticate|password",
+    re.IGNORECASE,
+)
 TEST_FILE = re.compile(r"(^|/)(tests?|__tests__|spec|e2e|fixtures?)/|[._-](test|spec)\.\w+$")
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 
@@ -240,7 +246,8 @@ def coverage_files(
     repo: Repo, findings: list[Finding], todo: list[int], routes: list[Route]
 ) -> list[str]:
     """Files the agent must have read before triage is done: those holding a candidate,
-    those that answer requests, and those that write to the page. Tests are left out."""
+    those that answer requests, handle keys or logins, or write to the page. Tests are
+    left out."""
     ordered: list[str] = []
 
     def add(path: str | None) -> None:
@@ -251,10 +258,17 @@ def coverage_files(
         add(findings[i].file)
     for r in routes:
         add(r.file)
-    for path, text in sorted(repo.files.items()):
-        if path.endswith((".js", ".jsx", ".ts", ".tsx", ".vue", ".py", ".html", ".svelte")):
-            if PAGE_WRITE.search(text):
-                add(path)
+    code = [
+        (path, text)
+        for path, text in sorted(repo.files.items())
+        if path.endswith((".js", ".jsx", ".ts", ".tsx", ".vue", ".py", ".html", ".svelte"))
+    ]
+    for path, text in code:
+        if KEYS_AND_LOGINS.search(text):
+            add(path)
+    for path, text in code:
+        if PAGE_WRITE.search(text):
+            add(path)
     return ordered[:MAX_COVERAGE_FILES]
 
 
