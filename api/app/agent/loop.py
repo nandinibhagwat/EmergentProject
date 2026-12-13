@@ -194,8 +194,18 @@ class RepoTools:
         end = min(end, start + MAX_READ_LINES - 1)
         self._saw(path, range(start, end + 1))
         body = "\n".join(f"{n:>5} | {lines[n - 1][:300]}" for n in range(start, end + 1))
-        more = f"\n(file has {len(lines)} lines)" if end < len(lines) else ""
+        more = (
+            f"\n(showing lines {start}-{end} of {len(lines)}; call read_file with "
+            f"start_line={end + 1} to read the rest)"
+            if end < len(lines)
+            else ""
+        )
         return (body or "(empty file)") + more
+
+    def fully_read(self, path: str) -> bool:
+        """Whether every line of the file has been shown to the agent."""
+        lines = self.lines(path)
+        return lines is not None and len(self.seen.get(path, ())) >= len(lines)
 
     def search_code(self, text: str, path_contains: str = "") -> str:
         needle = (text or "").lower()

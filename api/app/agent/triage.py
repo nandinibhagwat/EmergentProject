@@ -174,7 +174,10 @@ def run_triage(
     tools = RepoTools(repo)
     todo = candidates(findings, max_findings)
     result = TriageResult(model=model, checked=len(todo))
-    investigate = investigate and bool(routes)
+    # Library code has no routes, and the rules may flag nothing, yet files that write to
+    # the page or handle keys still deserve a read: they are enough to investigate.
+    review = coverage_files(repo, findings, todo, routes or []) if investigate else []
+    investigate = investigate and bool(routes or review)
     if not todo and not investigate:
         return result
     allowed = set(todo)
@@ -205,7 +208,6 @@ def run_triage(
     task = "Triage the candidates, then investigate." if investigate else "Triage the candidates."
     system = scanned_app(project) + "\n\n" + SYSTEM
     tool_list = TOOLS if investigate else [t for t in TOOLS if t["name"] != "report_issue"]
-    review = coverage_files(repo, findings, todo, routes or []) if investigate else []
     result.to_review = len(review)
     started = time.monotonic()
     result.stats = run_loop(
@@ -238,7 +240,7 @@ def run_triage(
             time_budget_s - (time.monotonic() - started),
             fallbacks,
         )
-    result.reviewed = sum(1 for f in review if f in tools.seen)
+    result.reviewed = sum(1 for f in review if tools.fully_read(f))
     return result
 
 
@@ -292,7 +294,7 @@ def _cover(
     deadline = time.monotonic() + budget_s
     skipped: set[str] = set()
     while True:
-        unread = [f for f in review if f not in tools.seen and f not in skipped]
+        unread = [f for f in review if not tools.fully_read(f) and f not in skipped]
         left = deadline - time.monotonic()
         if not unread or left < 20:
             return
@@ -303,7 +305,8 @@ def _cover(
             if i not in result.verdicts and findings[i].file in batch
         ]
         message = (
-            "Coverage pass. Read each of these files with read_file, all of it: "
+            "Coverage pass. Read each of these files with read_file, all of it (long files "
+            "in several calls, until no lines are left): "
             + ", ".join(batch)
             + ". Report every serious problem the rules missed in them with report_issue. "
             + (
@@ -329,7 +332,8 @@ def _cover(
         if stats.error:  # quota or outage: keep what was found, stop asking
             result.stats.stopped = f"coverage stopped: {stats.error}"
             return
-        skipped.update(f for f in batch if f not in tools.seen)  # so the loop always ends
+        # one batch per file, so the loop always ends
+        skipped.update(f for f in batch if not tools.fully_read(f))
 
 
 def _record(

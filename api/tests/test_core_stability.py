@@ -681,3 +681,32 @@ def test_triage_coverage_hands_unread_files_to_the_agent():
     passes = [t for t in asked if t.startswith("Coverage pass")]
     assert len(passes) >= 2 and "app/routes/a.js" in passes[0]
     assert result.to_review == 4 and 1 <= result.reviewed <= 4
+
+
+def test_coverage_runs_without_routes_and_needs_whole_files():
+    from types import SimpleNamespace as NS
+
+    from app.agent.loop import RepoTools
+    from app.agent.triage import run_triage
+
+    long_file = "x = 1\n" * 500 + "el.innerHTML = location.hash\n"
+    repo = Repo.from_dict({"lib/render.js": long_file})
+    tools = RepoTools(repo)
+    first = tools.read_file("lib/render.js")
+    assert "start_line=401" in first and not tools.fully_read("lib/render.js")
+    tools.read_file("lib/render.js", 401)
+    assert tools.fully_read("lib/render.js")
+
+    asked = []
+
+    def create(**kw):
+        asked.append(kw["messages"][0]["content"])
+        return NS(
+            content=[NS(type="text", text="Done.")],
+            stop_reason="end_turn",
+            usage=NS(input_tokens=1, output_tokens=1, cache_read_input_tokens=0),
+        )
+
+    client = NS(beta=NS(messages=NS(create=create)))
+    result = run_triage(client, repo, [], routes=[], fallbacks=False)  # no routes, no findings
+    assert result.to_review == 1 and any(t.startswith("Coverage pass") for t in asked)
