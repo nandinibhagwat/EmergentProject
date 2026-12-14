@@ -285,6 +285,7 @@ table.clickable tbody tr:hover { background: var(--hover); }
 .banner { border-radius: var(--radius); padding: 1rem 1.3rem; margin-bottom: 1rem; }
 .banner ul { margin: 0.4rem 0 0; padding-left: 1.2rem; }
 .banner-pass { background: var(--good-soft); color: var(--good-ink); }
+.banner-fixes { background: var(--raise); display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .banner-block { background: var(--bad-soft); color: var(--bad-ink); }
 
 .findings { list-style: none; padding: 0; margin: 0; }

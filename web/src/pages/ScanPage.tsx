@@ -150,6 +150,7 @@ function ScanReport({ scan, report: r, tab, setTab, back, onFixed }: { scan: Sca
 
       <FixQueueProvider value={queue}>
       <div className="screen-only">
+      {tab !== "plan" && <FixesCallout report={r} jobs={jobs} onOpen={() => setTab("plan")} />}
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {tab === "overview" && <Overview report={r} />}
       {tab === "plan" && <FixPlan report={r} scanId={scan.id} projectId={scan.project_id} jobs={jobs} />}
@@ -246,12 +247,44 @@ function AgentFixes({ fixes, rejected, scanId, projectId, status }: { fixes: Age
   );
 }
 
+/** Points at the fixes from every tab, so "fix it on approval" is never hidden. */
+function FixesCallout({ report, jobs, onOpen }: { report: Report; jobs: FixJob[]; onOpen: () => void }) {
+  const ready = (report.fixes ?? []).filter((f) => f.verified === true).length;
+  const writing = jobs.filter((j) => j.status === "queued" || j.status === "running").length;
+  const fixable = report.findings.filter((f) => f.severity !== "info").length;
+  if (!ready && !writing && !fixable) return null;
+  return (
+    <div className="banner banner-fixes">
+      <span>
+        {ready > 0 ? (
+          <><b>{ready} fix{ready === 1 ? "" : "es"} ready to approve.</b> Each was proven by a re-scan. Read the change and its tradeoffs, then press Fix it to open a pull request.</>
+        ) : writing > 0 ? (
+          <><b>The AI agent is writing {writing} fix{writing === 1 ? "" : "es"}.</b> They appear in the Fix plan when a re-scan has checked them.</>
+        ) : (
+          <><b>Want a fix?</b> Open the Fix plan, expand any issue and press Generate fix. Nothing changes in your repository until you approve it.</>
+        )}
+      </span>
+      <button type="button" className="primary" onClick={onOpen}>{ready > 0 ? "Review fixes" : "Open Fix plan"}</button>
+    </div>
+  );
+}
+
 function FixPlan({ report, scanId, projectId, jobs }: { report: Report; scanId: string; projectId: string; jobs: FixJob[] }) {
   const featName = useMemo(() => Object.fromEntries(report.features.map((f) => [f.key, f.name])), [report]);
+  const anyFixes = (report.fixes?.length ?? 0) > 0 || (report.agent?.fixes_rejected?.length ?? 0) > 0 || jobs.length > 0;
   return (
     <>
-      {((report.fixes?.length ?? 0) > 0 || (report.agent?.fixes_rejected?.length ?? 0) > 0 || jobs.length > 0) && (
+      {anyFixes ? (
         <AgentFixes fixes={report.fixes ?? []} rejected={report.agent?.fixes_rejected ?? []} scanId={scanId} projectId={projectId} status={<QueueStatus jobs={jobs} report={report} />} />
+      ) : (
+        <section className="card">
+          <h2>Fixes written by the AI agent</h2>
+          <p className="muted">
+            {report.findings.some((f) => f.severity !== "info")
+              ? "None yet. Expand any issue below and press Generate fix: the AI agent writes the change, Shipgate re-scans it, and it shows up here with its tradeoffs and a Fix it button."
+              : "Nothing to fix: this scan found no issues that need a change."}
+          </p>
+        </section>
       )}
       {BUCKETS.map(([key, title, hint]) => {
         const rows = report.priorities.filter((p) => p.bucket === key);
