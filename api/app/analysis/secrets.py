@@ -83,11 +83,19 @@ PLACEHOLDER_PASSWORDS = {"pass", "password", "passwd", "pwd", "pw", "secret", "c
 PLACEHOLDER_HOSTS = {"host", "hostname", "server", "dbhost", "db-host", "your-host"}
 
 
+PLACEHOLDER_USERS = {"user", "username", "usr", "name"}
+
+
 def _placeholder_db_url(value: str) -> bool:
+    """Only a format example: a made-up host, or a made-up user and password together.
+    A weak password on a real host (admin:password@db.prod...) is still reported."""
     m = DB_URL_PARTS.search(value)
     return bool(m) and (
-        m.group("pw").lower() in PLACEHOLDER_PASSWORDS
-        or m.group("host").lower() in PLACEHOLDER_HOSTS
+        m.group("host").lower() in PLACEHOLDER_HOSTS
+        or (
+            m.group("pw").lower() in PLACEHOLDER_PASSWORDS
+            and m.group("user").lower() in PLACEHOLDER_USERS
+        )
     )
 
 

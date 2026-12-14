@@ -745,10 +745,12 @@ def test_scanning_its_own_style_of_code_gives_no_false_alarms():
     real = 'URL = "postgresql://admin:Zq8vR2mXk4@db.prod.acme-corp.net/app"\n'
     found = [f.rule_id for f in scan_secrets(Repo.from_dict({"cfg.py": cfg}))]
     assert "secret-db-url-password" not in found
-    assert any(
-        f.rule_id == "secret-db-url-password"
-        for f in scan_secrets(Repo.from_dict({"cfg.py": real}))
-    )
+    weak = 'URL = "postgresql://admin:password@db.prod.acme-corp.net/app"\n'
+    for leaked in (real, weak):
+        assert any(
+            f.rule_id == "secret-db-url-password"
+            for f in scan_secrets(Repo.from_dict({"cfg.py": leaked}))
+        )
 
     cookie = (
         "# CSRF token, readable by the page\nset_cookie(CSRF, t, httponly=False, secure=True)\n"
