@@ -41,7 +41,7 @@ export type AgentDecision = {
   user_verdict: "accept" | "reject" | null;
   user_note: string | null;
 };
-export type ScanStatus = "queued" | "running" | "done" | "failed";
+export type ScanStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 export type Scan = {
   id: string;
   project_id: string;
@@ -298,6 +298,7 @@ export const api = {
   startScan: (projectId: string, git_ref?: string) =>
     request<Scan>("POST", `/projects/${projectId}/scans`, git_ref ? { git_ref } : {}),
   scan: (id: string) => request<ScanDetail>("GET", `/scans/${id}`),
+  cancelScan: (id: string) => request<ScanDetail>("POST", `/scans/${id}/cancel`),
   labelPair: (scanId: string, skip: string[] = []) =>
     request<LabelPair>("GET", `/scans/${scanId}/label-pair${skip.length ? `?skip=${encodeURIComponent(skip.join(","))}` : ""}`),
   addLabel: (scanId: string, feature_a: string, feature_b: string, winner: string) =>

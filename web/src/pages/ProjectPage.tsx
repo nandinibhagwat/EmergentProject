@@ -52,7 +52,12 @@ export default function ProjectPage({ id, teams }: { id: string; teams: Team[] }
             </span>
           )}
         </div>
-        <ScanButton projectId={id} disabled={running} onStarted={(s) => setScans((cur) => [s, ...cur])} />
+        <ScanButton
+          projectId={id}
+          active={scans.find((s) => ACTIVE.has(s.status)) ?? null}
+          onStarted={(s) => setScans((cur) => [s, ...cur])}
+          onStopped={(s) => setScans((cur) => cur.map((x) => (x.id === s.id ? s : x)))}
+        />
       </div>
 
       <Tabs
@@ -74,10 +79,23 @@ export default function ProjectPage({ id, teams }: { id: string; teams: Team[] }
   );
 }
 
-function ScanButton({ projectId, disabled, onStarted }: { projectId: string; disabled: boolean; onStarted: (s: Scan) => void }) {
+function ScanButton({ projectId, active, onStarted, onStopped }: { projectId: string; active: Scan | null; onStarted: (s: Scan) => void; onStopped: (s: Scan) => void }) {
   const [ref, setRef] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const disabled = active !== null;
+  async function stop() {
+    if (!active) return;
+    setBusy(true);
+    setError("");
+    try {
+      onStopped(await api.cancelScan(active.id));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function start(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -93,7 +111,11 @@ function ScanButton({ projectId, disabled, onStarted }: { projectId: string; dis
   return (
     <form className="scan-form" onSubmit={start}>
       <input placeholder="branch or commit (default branch)" value={ref} onChange={(e) => setRef(e.target.value)} pattern="[A-Za-z0-9._/\-]+" maxLength={200} />
-      <button className="primary" disabled={busy || disabled}>{disabled ? "Scanning…" : "Run scan"}</button>
+      {disabled ? (
+        <button type="button" className="danger stop-scan" onClick={stop} disabled={busy}>{busy ? "Stopping…" : "Stop scan"}</button>
+      ) : (
+        <button className="primary" disabled={busy}>Run scan</button>
+      )}
       {error && <p className="error full">{error}</p>}
     </form>
   );
@@ -150,6 +172,8 @@ function ScanHistory({ scans }: { scans: Scan[] }) {
                   <span className="error" title={s.error ?? ""}>failed</span>
                 ) : s.status === "done" ? (
                   "done"
+                ) : s.status === "cancelled" ? (
+                  <span className="muted" title={s.error ?? ""}>stopped</span>
                 ) : (
                   <span className="pulse">{s.stage ?? s.status}…</span>
                 )}
@@ -327,7 +351,7 @@ jobs:
           for i in $(seq 1 60); do
             r=$(curl -fsS "$api/$id" -H "Authorization: Bearer $SHIPGATE_TOKEN")
             s=$(echo "$r" | jq -r .status)
-            [ "$s" = done ] || [ "$s" = failed ] && break
+            [ "$s" = done ] || [ "$s" = failed ] || [ "$s" = cancelled ] && break
             sleep 10
           done
           echo "$r" | jq '{status, grade, overall, security, quality, deploy, verdict, reasons, url}'

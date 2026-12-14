@@ -56,6 +56,17 @@ export default function ScanPage({ id }: { id: string }) {
               <li key={st} className={(scan.stage ?? scan.status) === st ? "current" : ""}>{st}</li>
             ))}
           </ol>
+          <StopButton scanId={scan.id} onStopped={setScan} />
+        </section>
+      </>
+    );
+  if (scan.status === "cancelled")
+    return (
+      <>
+        <div className="crumbs">{back}</div>
+        <section className="card">
+          <h2>Scan stopped</h2>
+          <p className="muted">{scan.error ?? "This scan was stopped before it finished."} It has no grade and does not change the project's results. Run a new scan from the project page when you are ready.</p>
         </section>
       </>
     );
@@ -603,5 +614,26 @@ function ReviewAgent({ scanId }: { scanId: string }) {
         );
       })}
     </section>
+  );
+}
+
+function StopButton({ scanId, onStopped }: { scanId: string; onStopped: (s: ScanDetail) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function stop() {
+    setBusy(true);
+    setError("");
+    try {
+      onStopped(await api.cancelScan(scanId));
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button type="button" className="danger stop-scan" onClick={stop} disabled={busy}>{busy ? "Stopping…" : "Stop scan"}</button>
+      {error && <p className="error">{error}</p>}
+    </>
   );
 }

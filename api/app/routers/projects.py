@@ -26,7 +26,7 @@ def list_projects(team_id: UUID, db: Session = Depends(user_db)) -> list[dict]:
     ).all()
     latest = (
         select(Scan)
-        .where(Scan.team_id == team_id)
+        .where(Scan.team_id == team_id, Scan.status != "cancelled")
         .distinct(Scan.project_id)
         .order_by(Scan.project_id, Scan.created_at.desc())
     )

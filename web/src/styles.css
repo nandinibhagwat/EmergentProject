@@ -68,6 +68,8 @@ button.primary, a.button.primary { background: var(--ink); border-color: var(--i
 button.primary:hover, a.button.primary:hover { background: #ffffff; border-color: #ffffff; text-decoration: none; }
 button.danger { color: var(--bad); border-color: transparent; background: transparent; }
 button.danger:hover { background: var(--bad-soft); }
+button.stop-scan { border: 1px solid var(--bad); }
+.progress-card button.stop-scan { margin-top: 1.2rem; }
 button.link, button.chev-link { background: none; border: none; padding: 0; color: var(--link); border-radius: 0; }
 button.link:hover, button.chev-link:hover { text-decoration: underline; }
 button.link { margin-top: 1rem; }

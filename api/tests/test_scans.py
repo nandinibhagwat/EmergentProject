@@ -404,3 +404,59 @@ def test_earlier_scan_of_the_same_commit_is_found(signed_up):
     found = _earlier_same_commit(actor, p["id"], None, "abc123")
     assert found and found["report"]["agent"]["ran"] and found["when"].endswith("UTC")
     assert _earlier_same_commit(actor, p["id"], None, "other-sha") is None
+
+
+def _claim():
+    with session_for(None) as db:
+        return db.execute(text("SELECT * FROM sg.claim_next_scan()")).first()
+
+
+def test_stop_scan_while_queued_running_or_finishing(signed_up, monkeypatch):
+    import app.scans.service as service
+
+    alice, _ = signed_up()
+    bob, _ = signed_up()
+    p = _project(alice)
+
+    # Waiting in the queue: stopped at once, only the owner's team can stop it.
+    first = alice.post(f"/api/projects/{p['id']}/scans", json={}).json()["id"]
+    assert bob.post(f"/api/scans/{first}/cancel").status_code == 404
+    r = alice.post(f"/api/scans/{first}/cancel")
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert alice.post(f"/api/scans/{first}/cancel").status_code == 409
+    assert drain(clean_app) == []  # the worker never picks it up
+
+    # Running: stopped at the worker's next step, and it never gets a grade.
+    second = alice.post(f"/api/projects/{p['id']}/scans", json={}).json()["id"]
+    row = _claim()
+
+    def fetch_then_stop(url, ref, tok):
+        assert alice.post(f"/api/scans/{second}/cancel").status_code == 200
+        return Repo.from_dict(clean_app()), "abc123"
+
+    run_scan(row.scan_id, row.actor, fetch=fetch_then_stop)
+    s = alice.get(f"/api/scans/{second}").json()
+    assert s["status"] == "cancelled" and s["grade"] is None and s["report"] is None
+
+    # Stopped just as it finished: the stop wins over the finished report.
+    third = alice.post(f"/api/projects/{p['id']}/scans", json={}).json()["id"]
+    row = _claim()
+    real_compare = service.compare
+
+    def compare_then_stop(previous, report):
+        assert alice.post(f"/api/scans/{third}/cancel").status_code == 200
+        return real_compare(previous, report)
+
+    monkeypatch.setattr(service, "compare", compare_then_stop)
+    run_scan(row.scan_id, row.actor, fetch=lambda u, r, t: (Repo.from_dict(clean_app()), "abc"))
+    s = alice.get(f"/api/scans/{third}").json()
+    assert s["status"] == "cancelled" and s["grade"] is None
+
+    # A stopped scan never shows as the project's latest grade, and a new scan can start.
+    monkeypatch.setattr(service, "compare", real_compare)
+    done = alice.post(f"/api/projects/{p['id']}/scans", json={}).json()["id"]
+    drain(clean_app)
+    stopped = alice.post(f"/api/projects/{p['id']}/scans", json={}).json()["id"]
+    alice.post(f"/api/scans/{stopped}/cancel")
+    projects = alice.get(f"/api/teams/{_team(alice)}/projects").json()
+    assert projects[0]["latest_scan"]["id"] == done

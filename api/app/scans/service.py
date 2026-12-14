@@ -21,9 +21,41 @@ from app.scans.github import FetchError, fetch_repo
 log = logging.getLogger("shipgate.scan")
 
 
-def _stage(scan_id: UUID, actor: UUID, stage: str) -> None:
+class ScanCancelled(Exception):
+    """Someone pressed Stop scan."""
+
+
+def _stopped(scan_id: UUID, actor: UUID) -> bool:
     with session_for(actor) as db:
-        db.execute(update(Scan).where(Scan.id == scan_id).values(stage=stage))
+        return db.scalar(select(Scan.status).where(Scan.id == scan_id)) == "cancelled"
+
+
+def _stage(scan_id: UUID, actor: UUID, stage: str) -> None:
+    """Show progress, and end the scan here if it was stopped."""
+    with session_for(actor) as db:
+        moved = db.execute(
+            update(Scan).where(Scan.id == scan_id, Scan.status == "running").values(stage=stage)
+        ).rowcount
+    if not moved and _stopped(scan_id, actor):
+        raise ScanCancelled
+
+
+class _StoppableClient:
+    """Wraps the AI client so a stopped scan makes no more model calls: each call first
+    checks the scan, and the agent loop ends on the error like any provider failure."""
+
+    def __init__(self, client, stopped):
+        self._client, self._stopped = client, stopped
+        self.beta = self
+        self.messages = self
+
+    def create(self, **kw):
+        if self._stopped():
+            raise ScanCancelled("scan stopped")
+        return self._client.beta.messages.create(**kw)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
 
 
 def run_scan(
@@ -67,6 +99,8 @@ def run_scan(
         agent = make_runner(
             settings, on_stage=lambda name: _stage(scan_id, actor, name), project=project_name
         )
+        if agent is not None:
+            agent.client = _StoppableClient(agent.client, lambda: _stopped(scan_id, actor))
         earlier = _earlier_same_commit(actor, project_id, scan_id, sha) if agent else None
         try:
             report = build_report(
@@ -92,15 +126,17 @@ def run_scan(
             diff = compare(previous, report)
             verdict = gate_verdict(report, diff, policy)
             report["verdict"] = verdict
+            if db.scalar(select(Scan.status).where(Scan.id == scan_id)) != "running":
+                raise ScanCancelled  # stopped while the report was being built
             if agent is not None and settings.fix_queue_enabled:
                 report["fix_queue"] = queue_after_scan(
                     db, scan_id, db.get(Scan, scan_id).team_id, actor, report
                 )
             decisions = _decisions(report, repo)
             s = report["scores"]
-            db.execute(
+            finished = db.execute(
                 update(Scan)
-                .where(Scan.id == scan_id)
+                .where(Scan.id == scan_id, Scan.status == "running")
                 .values(
                     status="done",
                     stage=None,
@@ -115,8 +151,12 @@ def run_scan(
                     report=report,
                     diff=diff,
                 )
-            )
+            ).rowcount
+            if not finished:  # stopped at the last moment: raising rolls back the fix jobs too
+                raise ScanCancelled
             _store_decisions(db, scan_id, decisions)
+    except ScanCancelled:
+        log.info("scan %s stopped", scan_id)
     except (FetchError, RepoTooLargeError) as exc:
         _fail(scan_id, actor, str(exc))
     except Exception:
@@ -185,6 +225,6 @@ def _fail(scan_id: UUID, actor: UUID, message: str) -> None:
     with session_for(actor) as db:
         db.execute(
             update(Scan)
-            .where(Scan.id == scan_id)
+            .where(Scan.id == scan_id, Scan.status.in_(("queued", "running")))
             .values(status="failed", stage=None, error=message[:500], finished_at=datetime.now(UTC))
         )

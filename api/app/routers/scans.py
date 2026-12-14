@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import func, insert, select, text
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.orm import Session
 
 from app.analysis.live import VERIFY_PATH, verify_ownership
@@ -172,6 +172,37 @@ def get_scan(scan_id: UUID, db: Session = Depends(user_db)) -> Scan:
     scan = db.get(Scan, scan_id)
     if scan is None:
         raise SCAN_NOT_FOUND
+    return scan
+
+
+@router.post("/scans/{scan_id}/cancel", response_model=ScanDetail)
+def cancel_scan(scan_id: UUID, request: Request, db: Session = Depends(user_db)) -> Scan:
+    """Stop a scan that is waiting or running. The worker notices at its next step and
+    stops its AI calls; a stopped scan gets no grade and never counts as the latest one."""
+    scan = db.get(Scan, scan_id)  # row-level security: only the user's teams
+    if scan is None:
+        raise SCAN_NOT_FOUND
+    stopped = db.execute(
+        update(Scan)
+        .where(Scan.id == scan_id, Scan.status.in_(("queued", "running")))
+        .values(
+            status="cancelled",
+            stage=None,
+            error=f"Stopped by {request.state.user.email}"[:500],
+            finished_at=datetime.now(UTC),
+        )
+    ).rowcount
+    if not stopped:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="This scan has already finished.")
+    db.execute(
+        insert(AuditEvent).values(
+            team_id=scan.team_id,
+            user_id=request.state.user.id,
+            action="scan.cancel",
+            detail=str(scan_id),
+        )
+    )
+    db.refresh(scan)
     return scan
 
 
