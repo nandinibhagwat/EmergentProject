@@ -923,21 +923,32 @@ def test_express_login_middleware_is_recognised_by_what_it_does():
         "module.exports = auth;\n"
     )
     logger = "function logRequest(req, res, next) {\n  console.log(req.url);\n  next();\n}\n"
+    # A harmless middleware defined just above a real login check in the same file.
+    both = (
+        "function trace(req, res, next) {\n  req.started = Date.now();\n  next();\n}\n"
+        "const verify = (req, res, next) => {\n"
+        "  if (!req.headers.authorization) return res.status(401).end();\n  next();\n};\n"
+        "module.exports = { trace, verify };\n"
+    )
     rooms = (
         "const router = require('express').Router();\n"
         "const auth = require('../middleware/auth');\n"
         "router.post('/create', auth, createRoom);\n"
         "router.get('/:roomId', auth, async (req, res) => res.json({}));\n"
         "router.get('/public/list', logRequest, listRooms);\n"
+        "router.get('/traced', trace, listRooms);\n"
+        "router.get('/verified', verify, listRooms);\n"
         "module.exports = router;\n"
     )
     repo = Repo.from_dict(
         {
             "server/middleware/auth.js": middleware,
             "server/middleware/log.js": logger,
+            "server/middleware/both.js": both,
             "server/routes/room.route.js": rooms,
         }
     )
     auth = {r.path: r.has_auth for r in extract_routes(repo)}
     assert auth["/create"] and auth["/:roomId"]
     assert not auth["/public/list"]  # a middleware that only logs is not a login check
+    assert auth["/verified"] and not auth["/traced"]  # trace's body stops at its own brace

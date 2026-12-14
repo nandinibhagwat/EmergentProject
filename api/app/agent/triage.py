@@ -280,6 +280,9 @@ CHECK_TOOL = {
 SECOND_LOOK_TURNS = 8
 SECOND_LOOK_ENABLED = True
 SECOND_LOOK_SECONDS = 60
+# The second look runs after the triage budget; cap its total so a scan stays well inside
+# the scan timeout. Issues it has no time for stay, marked as not re-checked.
+SECOND_LOOK_TOTAL_SECONDS = 180
 
 
 def _second_look(client, repo, result, model, effort, fallbacks, project) -> None:
@@ -288,7 +291,13 @@ def _second_look(client, repo, result, model, effort, fallbacks, project) -> Non
     each one; only confirmed issues are kept. A rejected issue is kept aside with the
     reason, so nothing is silently lost."""
     kept: list[Finding] = []
+    started = time.monotonic()
     for issue in result.new_issues:
+        left = SECOND_LOOK_TOTAL_SECONDS - (time.monotonic() - started)
+        if left < 10:
+            issue.agent = {**(issue.agent or {}), "second_look": None}
+            kept.append(issue)
+            continue
         tools = RepoTools(repo)
         decision: dict = {}
 
@@ -320,7 +329,7 @@ def _second_look(client, repo, result, model, effort, fallbacks, project) -> Non
             handle_tool=handle,
             finished=lambda decision=decision: bool(decision),
             max_turns=SECOND_LOOK_TURNS,
-            time_budget_s=SECOND_LOOK_SECONDS,
+            time_budget_s=min(SECOND_LOOK_SECONDS, left),
             fallbacks=fallbacks,
         )
         result.stats.add(stats)

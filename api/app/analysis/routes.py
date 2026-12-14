@@ -255,20 +255,38 @@ JS_REJECTS = re.compile(
 
 
 def _js_defs(repo: Repo) -> dict[str, list[str]]:
-    """Every named JavaScript function, by name: about the next 60 lines of its body."""
+    """Every named JavaScript function, by name: its body, up to the closing brace (and
+    never past the next definition, so a logger above `auth` is not credited with its
+    login check)."""
     defs: dict[str, list[str]] = {}
     for _path, text in repo.iter(".js", ".ts", ".mjs", ".cjs"):
-        for m in JS_DEF.finditer(text):
+        starts = list(JS_DEF.finditer(text))
+        for n, m in enumerate(starts):
             name = m.group("f") or m.group("v") or m.group("e")
-            end = text.find("\n", m.start())
-            for _ in range(60):
-                nxt = text.find("\n", end + 1)
-                if nxt < 0:
-                    end = len(text)
-                    break
-                end = nxt
-            defs.setdefault(name, []).append(text[m.start() : end][:4000])
+            stop = starts[n + 1].start() if n + 1 < len(starts) else len(text)
+            defs.setdefault(name, []).append(_js_body(text, m.end(), stop, m.start())[:4000])
     return defs
+
+
+def _js_body(text: str, after: int, stop: int, start: int) -> str:
+    """From `start` to the brace that closes the function's body, or the end of the line
+    for an arrow function without braces."""
+    line_end = text.find("\n", after)
+    line_end = stop if line_end < 0 else min(line_end, stop)
+    brace = text.find("{", after, stop)
+    arrow = text.find("=>", after, stop)
+    if brace < 0 or (0 <= arrow < brace and text[arrow + 2 : brace].strip()):
+        return text[start:line_end]  # `(req) => check(req)`: a one-line body
+    depth = 0
+    for i in range(brace, stop):
+        c = text[i]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : i + 1]
+    return text[start:stop]
 
 
 def _js_middleware_auth(args: str, defs: dict[str, list[str]]) -> re.Match | None:
