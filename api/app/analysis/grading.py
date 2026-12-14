@@ -1,9 +1,22 @@
 """Scores and letter grades, following the Shipgate plan (section 4)."""
 
+import re
+
 from app.analysis.model import CheckResult, Finding
 from app.analysis.text import plural
 
 SEVERITY_WEIGHT = {"critical": 40, "high": 20, "medium": 8, "low": 2, "info": 0}
+# Code that never ships with the app: tests, demo and example apps, docs. Its issues are
+# still listed, but they do not lower the security grade.
+NOT_SHIPPED = re.compile(
+    r"(?i)(^|/)(tests?|__tests__|spec|e2e|fixtures?|examples?|samples?|demos?|docs)/"
+    r"|[._-](test|spec)\.\w+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$"
+)
+
+
+def ships(f: Finding) -> bool:
+    """Whether the finding is in code that runs in the deployed app."""
+    return not (f.file and NOT_SHIPPED.search(f.file))
 
 
 def letter(score: float) -> str:
@@ -21,8 +34,9 @@ def letter(score: float) -> str:
 
 
 def security_score(findings: list[Finding], exposure: dict[int, float] | None = None) -> float:
-    """100 minus severity x confidence x exposure, with caps for critical issues."""
-    sec = [f for f in findings if f.category == "security"]
+    """100 minus severity x confidence x exposure, with caps for critical issues.
+    Issues in tests, examples and docs are left out: they never ship."""
+    sec = [f for f in findings if f.category == "security" and ships(f)]
     penalty = sum(
         SEVERITY_WEIGHT[f.severity] * f.confidence * (exposure or {}).get(id(f), 1.0) for f in sec
     )
@@ -37,9 +51,17 @@ def security_score(findings: list[Finding], exposure: dict[int, float] | None = 
 
 def security_note(findings: list[Finding], score: float) -> str:
     """Plain words for how the overall security score relates to the per-area scores."""
-    sec = [f for f in findings if f.category == "security"]
+    sec = [f for f in findings if f.category == "security" and ships(f)]
+    unshipped = sum(1 for f in findings if f.category == "security" and not ships(f))
+    aside = (
+        f" {plural(unshipped, 'issue')} in tests, examples or docs "
+        f"{'is' if unshipped == 1 else 'are'} listed but not counted, because that code "
+        "never ships."
+        if unshipped
+        else ""
+    )
     if not sec:
-        return "No security issues found."
+        return ("No security issues found in the code that ships." + aside).strip()
     penalty = round(sum(SEVERITY_WEIGHT[f.severity] * f.confidence for f in sec))
     parts = [
         "Security starts at 100, and every issue in every area takes points off that one total "
@@ -62,7 +84,7 @@ def security_note(findings: list[Finding], score: float) -> str:
         parts.append("A leaked secret also caps it at 40 until the secret is removed.")
     elif any(f.severity == "critical" and f.confidence >= 0.7 for f in sec) and score <= 59:
         parts.append("A confirmed critical issue also caps it at 59.")
-    return " ".join(parts)
+    return " ".join(parts) + aside
 
 
 def quality_score(

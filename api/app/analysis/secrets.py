@@ -77,6 +77,20 @@ KNOWN_KEYS: list[tuple[str, str, re.Pattern, str]] = [
     ),
 ]
 
+# A URL that only shows the format: user:pass@host/db, user:password@localhost:5432/name.
+DB_URL_PARTS = re.compile(r"://(?P<user>[^\s:/'\"@]*):(?P<pw>[^\s'\"@]+)@(?P<host>[^\s/:'\"]+)")
+PLACEHOLDER_PASSWORDS = {"pass", "password", "passwd", "pwd", "pw", "secret", "changeme", "xxx"}
+PLACEHOLDER_HOSTS = {"host", "hostname", "server", "dbhost", "db-host", "your-host"}
+
+
+def _placeholder_db_url(value: str) -> bool:
+    m = DB_URL_PARTS.search(value)
+    return bool(m) and (
+        m.group("pw").lower() in PLACEHOLDER_PASSWORDS
+        or m.group("host").lower() in PLACEHOLDER_HOSTS
+    )
+
+
 # A Supabase service_role key is a JWT whose payload says role=service_role.
 SUPABASE_JWT = re.compile(
     r"(?P<s>\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b)"
@@ -246,6 +260,8 @@ def scan_secrets(repo: Repo, scorer: SecretScorer = heuristic_score) -> list[Fin
             for m in pattern.finditer(text):
                 value = m.group("s")
                 if KNOWN_PLACEHOLDER.search(value):
+                    continue
+                if rule_id == "db-url-password" and _placeholder_db_url(value):
                     continue
                 sev = "medium" if test_path and severity in ("critical", "high") else severity
                 if rule_id == "db-url-password" and _is_local_db_url(value):

@@ -341,6 +341,17 @@ def _sql_only_interpolates_identifiers(text: str, start: int) -> bool:
     )
 
 
+REGEX_SOURCE = re.compile(r"\\s[*+]|\(\?i\)|\\b\w|\[\^")
+
+
+def _csrf_cookie(text: str, m: re.Match) -> bool:
+    """A CSRF token cookie must be readable by the page (double-submit), so HttpOnly off
+    is intended there; Secure off still counts."""
+    if "secure" in m.group(0).lower() and "httponly" not in m.group(0).lower():
+        return False
+    return bool(re.search(r"(?i)csrf|xsrf", text[max(0, m.start() - 300) : m.start()]))
+
+
 def scan_patterns(repo: Repo) -> list[Finding]:
     findings: list[Finding] = []
     for path, text in repo.files.items():
@@ -354,7 +365,12 @@ def scan_patterns(repo: Repo) -> list[Finding]:
                 if count >= 5:  # cap repeats of one rule per file
                     break
                 line = line_of(text, m.start())
-                evidence = text.splitlines()[line - 1].strip()[:160]
+                full_line = text.splitlines()[line - 1]
+                if REGEX_SOURCE.search(full_line):
+                    continue  # the text of a search pattern (a linter's own rules), not code
+                if rule.id == "insecure-cookie" and _csrf_cookie(text, m):
+                    continue
+                evidence = full_line.strip()[:160]
                 if "secret" in rule.id:
                     evidence = QUOTED.sub(lambda q: q.group(1) + "…" + q.group(1), evidence)
                 if rule.id == "sql-injection-concat" and _sql_only_interpolates_identifiers(

@@ -194,6 +194,53 @@ def _join(prefix: str, path: str) -> str:
     return prefix + (path if path.startswith("/") else "/" + path) if path else prefix
 
 
+PY_DEF = re.compile(r"^(?:async\s+)?def\s+(\w+)\s*\(", re.MULTILINE)
+DEPENDS = re.compile(r"\b(?:Depends|Security)\(\s*([A-Za-z_]\w*)")
+# What a login dependency does when nobody is signed in.
+REJECTS_ANON = re.compile(
+    r"HTTP_401|HTTP_403|status_code\s*=\s*40[13]|\b40[13]\b|UNAUTHENTICATED|Unauthorized"
+    r"|NotAuthenticated|PermissionDenied"
+)
+
+
+REJECTION_CONST = re.compile(r"^(\w+)\s*=\s*HTTPException\(([^)]{0,300})", re.MULTILINE)
+RAISES = re.compile(r"\braise\s+(\w+)\b")
+
+
+def _python_defs(repo: Repo) -> dict[str, list[str]]:
+    """Every top-level Python function, by name: its signature and body. Module-level
+    `NAME = HTTPException(401...)` constants are kept under '#rejects', so a dependency
+    that raises one counts as turning callers away."""
+    defs: dict[str, list[str]] = {"#rejects": []}
+    for _path, text in repo.iter(".py"):
+        for c in REJECTION_CONST.finditer(text):
+            if REJECTS_ANON.search(c.group(2)):
+                defs["#rejects"].append(c.group(1))
+        starts = list(PY_DEF.finditer(text))
+        for i, m in enumerate(starts):
+            end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
+            nxt = re.search(r"\n(class |@|[A-Za-z_]\w*\s*=)", text[m.end() : end])
+            body = text[m.start() : m.end() + nxt.start() if nxt else end]
+            defs.setdefault(m.group(1), []).append(body[:4000])
+    return defs
+
+
+def _auth_dependency(sig: str, defs: dict[str, list[str]], depth: int = 3) -> re.Match | None:
+    """A FastAPI dependency in `sig` that checks the login: its own code names one or
+    turns away callers who are not signed in, or it depends on one that does."""
+    if depth == 0:
+        return None
+    for dep in DEPENDS.finditer(sig):
+        for body in defs.get(dep.group(1), []):
+            if AUTH_WORDS.search(body) or REJECTS_ANON.search(body):
+                return dep
+            if any(r.group(1) in defs["#rejects"] for r in RAISES.finditer(body)):
+                return dep
+            if _auth_dependency(body.split(":\n", 1)[0] + body, defs, depth - 1):
+                return dep
+    return None
+
+
 def extract_routes(repo: Repo) -> list[Route]:
     routes: list[Route] = []
     is_next = any('"next"' in repo.files[p] for p in repo.find("package.json"))
@@ -214,6 +261,9 @@ def extract_routes(repo: Repo) -> list[Route]:
             if AUTH_WORDS.search(u.group(4)):
                 global_auth.append((u.start(), u.group(0)[:80], u.group("prefix") or ""))
         for m in EXPRESS_ROUTE.finditer(text):
+            before = text[text.rfind("\n", 0, m.start()) + 1 : m.start()]
+            if re.search(r"""["'`]|//|^\s*\*""", before):
+                continue  # sample code inside a string or a comment, not a route
             args = m.group("args")
             region = _region(text, m.start(), EXPRESS_ROUTE)
             later_use = EXPRESS_USE_AUTH.search(region, 1)
@@ -285,9 +335,14 @@ def extract_routes(repo: Repo) -> list[Route]:
             )
 
     prefixes = python_route_prefixes(repo)
+    defs = _python_defs(repo)
     for path, text in repo.iter(".py"):
         router_auth = re.search(r"APIRouter\([^)]*dependencies\s*=\s*\[[^\]]*\]", text)
+        if router_auth and not AUTH_WORDS.search(router_auth.group(0)):
+            router_auth = _auth_dependency(router_auth.group(0), defs)
         for m in PY_DECORATOR.finditer(text):
+            if text[text.rfind("\n", 0, m.start()) + 1 : m.start()].strip():
+                continue  # inside a docstring or comment, not a decorator
             region = _region(
                 text, m.start(), re.compile(r"\n@|\nclass |\n(async )?def \w+\(.*\n\n"), 40
             )
@@ -296,9 +351,8 @@ def extract_routes(repo: Repo) -> list[Route]:
             auth = (
                 AUTH_WORDS.search(m.group("rest"))
                 or AUTH_WORDS.search(sig)
-                or (
-                    router_auth if router_auth and AUTH_WORDS.search(router_auth.group(0)) else None
-                )
+                or router_auth
+                or _auth_dependency(sig, defs)
             )
             # Flask: @login_required usually sits right above or below the route decorator.
             around = text[max(0, m.start() - 120) : m.end() + 200]

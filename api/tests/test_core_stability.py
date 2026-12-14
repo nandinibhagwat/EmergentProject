@@ -710,3 +710,54 @@ def test_coverage_runs_without_routes_and_needs_whole_files():
     client = NS(beta=NS(messages=NS(create=create)))
     result = run_triage(client, repo, [], routes=[], fallbacks=False)  # no routes, no findings
     assert result.to_review == 1 and any(t.startswith("Coverage pass") for t in asked)
+
+
+def test_scanning_its_own_style_of_code_gives_no_false_alarms():
+    from app.analysis.grading import security_score
+    from app.analysis.patterns import scan_patterns
+    from app.analysis.routes import extract_routes
+    from app.analysis.secrets import scan_secrets
+
+    deps = (
+        "from fastapi import Depends, HTTPException\n"
+        "BAD = HTTPException(\n    401, detail='bad token'\n)\n\n"
+        "def who(authorization: str = Header(default='')):\n"
+        "    if not authorization:\n        raise BAD\n    return 1\n\n"
+        "def user_db(uid = Depends(who)):\n    yield uid\n"
+    )
+    api = (
+        "from app.deps import user_db\nrouter = APIRouter()\n\n"
+        "@router.post('/items')\ndef add(db = Depends(user_db)):\n    return 1\n\n"
+        "@router.post('/open')\ndef open_(db = Depends(get_db)):\n    return 1\n\n"
+        'def doc():\n    """Mounted `@router.post("/x")` is served at /api/x."""\n'
+    )
+    repo = Repo.from_dict(
+        {
+            "app/deps.py": deps,
+            "app/api.py": api,
+            "web/Landing.tsx": "const code = \"app.get('/api/admin', h)\";\n",
+        }
+    )
+    routes = {(r.method, r.path): r.has_auth for r in extract_routes(repo)}
+    assert routes == {("POST", "/items"): True, ("POST", "/open"): False}
+
+    cfg = 'url: str = Field(..., description="postgresql+psycopg://user:pass@host/db")\n'
+    real = 'URL = "postgresql://admin:Zq8vR2mXk4@db.prod.acme-corp.net/app"\n'
+    found = [f.rule_id for f in scan_secrets(Repo.from_dict({"cfg.py": cfg}))]
+    assert "secret-db-url-password" not in found
+    assert any(
+        f.rule_id == "secret-db-url-password"
+        for f in scan_secrets(Repo.from_dict({"cfg.py": real}))
+    )
+
+    cookie = (
+        "# CSRF token, readable by the page\nset_cookie(CSRF, t, httponly=False, secure=True)\n"
+    )
+    rule = 'R = _r(r"""verify\\s*=\\s*False|CERT_NONE""")\n'
+    hits = scan_patterns(Repo.from_dict({"auth.py": cookie, "rules.py": rule}))
+    assert not [f for f in hits if f.rule_id in ("insecure-cookie", "tls-disabled")]
+
+    demo = Finding("xss-innerhtml", "security", "high", "t", "d", "f", file="examples/shop/a.js")
+    test = Finding("xss-innerhtml", "security", "high", "t", "d", "f", file="api/tests/test_x.py")
+    live = Finding("xss-innerhtml", "security", "high", "t", "d", "f", file="web/src/a.js")
+    assert security_score([demo, test]) == 100 and security_score([live]) < 100
