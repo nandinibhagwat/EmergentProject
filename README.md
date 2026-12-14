@@ -150,7 +150,25 @@ cd api
 pytest                               # needs DATABASE_URL to an empty database owned by a non-superuser
 ruff check . && ruff format --check .
 python ../examples/evaluate.py       # precision/recall and impact checks on the benchmark apps
+python ../examples/reliability/run.py  # 15 real repositories, 3 scans each (see below)
 ```
+
+### How reliable the grades are
+
+[`examples/reliability`](examples/reliability/README.md) scans 15 real repositories, each
+pinned to one commit, three times on every CI run, with the rules alone:
+
+| Check | Result |
+| --- | --- |
+| Same code gives the same result in all 3 runs | 15 of 15 |
+| Flawed or unsafe repositories blocked by the deploy gate | 7 of 7 |
+| Gate verdict agrees with a hand review of the serious findings | 14 of 15 |
+
+The one disagreement is CTFd, a mature product the rules alone block: its serious
+findings need the AI agent's judgement. On real published vulnerabilities, every tool we
+tried (Semgrep, these rules, a fine-tuned 7B model) found fewer than 1 in 10, so an A
+means nothing serious was found, not that the code is safe. A second scan of the same
+commit reuses the AI agent's earlier verdicts, so its grade does not change.
 
 ## Deploy
 
@@ -184,4 +202,4 @@ See [SECURITY.md](SECURITY.md) for the controls in place and how to report a pro
 | 4. Models | Impact, secret and importance training pipelines with JSON export — done; trained models ship in [`api/models/`](api/models/README.md), with held-out results and limits |
 | 5. Importance | Importance ranking, fix plan, labelling in the app — done |
 | 6. Gate | Scan history, diff, gate policy, CI tokens and endpoint — done |
-| 7. Evaluation | Benchmark apps and evaluation script in CI — done; larger corpus pending |
+| 7. Evaluation | Benchmark apps, evaluation script and a 15-repository reliability check in CI — done; AI verdicts on the same set pending |
