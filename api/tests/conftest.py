@@ -107,3 +107,5 @@ def no_triage_coverage_pass(request, monkeypatch):
     pass would use up answers meant for later stages. Its own tests turn it back on."""
     if "coverage" not in request.node.name:
         monkeypatch.setattr("app.agent.triage.MAX_COVERAGE_FILES", 0)
+    if "second_look" not in request.node.name:
+        monkeypatch.setattr("app.agent.triage.SECOND_LOOK_ENABLED", False)

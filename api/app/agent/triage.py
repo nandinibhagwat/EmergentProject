@@ -131,14 +131,16 @@ class TriageResult:
     # files the coverage pass required, and how many of them the agent actually read
     to_review: int = 0
     reviewed: int = 0
+    # issues the agent reported that a second, independent check rejected
+    second_look_rejected: list[dict] = field(default_factory=list)
 
 
-def candidates(findings: list[Finding], limit: int) -> list[int]:
+def candidates(findings: list[Finding], limit: int, skip: set[int] | None = None) -> list[int]:
     """Indexes of the findings the agent checks: security issues, most serious first."""
     idx = [
         i
         for i, f in enumerate(findings)
-        if f.category == "security" and f.severity in TRIAGED_SEVERITIES
+        if f.category == "security" and f.severity in TRIAGED_SEVERITIES and i not in (skip or ())
     ]
     idx.sort(key=lambda i: -SEVERITY_ORDER[findings[i].severity])
     return idx[:limit]
@@ -169,10 +171,13 @@ def run_triage(
     routes: list[Route] | None = None,
     investigate: bool = True,
     project: str = "the app",
+    skip: set[int] | None = None,
+    second_look: bool | None = None,
 ) -> TriageResult:
-    """Ask the agent for a verdict on each candidate, then for issues the rules missed."""
+    """Ask the agent for a verdict on each candidate, then for issues the rules missed.
+    `skip` holds findings that already have a verdict (the same commit, checked before)."""
     tools = RepoTools(repo)
-    todo = candidates(findings, max_findings)
+    todo = candidates(findings, max_findings, skip)
     result = TriageResult(model=model, checked=len(todo))
     # Library code has no routes, and the rules may flag nothing, yet files that write to
     # the page or handle keys still deserve a read: they are enough to investigate.
@@ -241,7 +246,100 @@ def run_triage(
             fallbacks,
         )
     result.reviewed = sum(1 for f in review if tools.fully_read(f))
+    if second_look is None:
+        second_look = SECOND_LOOK_ENABLED
+    if second_look and result.new_issues and not result.stats.error:
+        _second_look(client, repo, result, model, effort, fallbacks, project)
     return result
+
+
+SECOND_LOOK_PROMPT = (
+    "You are a second security reviewer. Another reviewer reported the problem below in a "
+    "repository. Reviewers are often wrong: the input may be checked elsewhere, the route may "
+    "be behind a login check, the value may never come from a user. Read the cited code with "
+    "read_file and follow the data with search_code. Then call record_check once: confirm only "
+    "if you can see the problem in the code yourself; otherwise reject, and say what protects "
+    "the code. {untrusted}"
+)
+
+CHECK_TOOL = {
+    "name": "record_check",
+    "description": "Confirm or reject the reported problem, with cited evidence.",
+    "strict": True,
+    "input_schema": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "decision": {"type": "string", "enum": ["confirm", "reject"]},
+            "reason": {"type": "string"},
+            "evidence": EVIDENCE_SCHEMA,
+        },
+        "required": ["decision", "reason", "evidence"],
+    },
+}
+SECOND_LOOK_TURNS = 8
+SECOND_LOOK_ENABLED = True
+SECOND_LOOK_SECONDS = 60
+
+
+def _second_look(client, repo, result, model, effort, fallbacks, project) -> None:
+    """An issue only the agent saw comes from a single read, and one read can be wrong
+    in either direction from run to run. A fresh agent, who did not report it, checks
+    each one; only confirmed issues are kept. A rejected issue is kept aside with the
+    reason, so nothing is silently lost."""
+    kept: list[Finding] = []
+    for issue in result.new_issues:
+        tools = RepoTools(repo)
+        decision: dict = {}
+
+        def handle(name: str, args: dict, tools=tools, decision=decision) -> tuple[str, bool]:
+            out = tools.dispatch(name, args)
+            if out is not None:
+                return out, False
+            if name != "record_check":
+                return f"Unknown tool {name}.", True
+            evidence = tools.valid_evidence(args.get("evidence"))
+            if args.get("decision") == "reject" and not evidence:
+                return "Cite the lines that protect the code, from lines you have read.", True
+            decision.update(args, evidence=evidence)
+            return "Recorded.", False
+
+        report = {
+            "title": issue.title,
+            "severity": issue.severity,
+            "where": f"{issue.file}:{issue.line}",
+            "detail": issue.detail,
+        }
+        stats = run_loop(
+            client,
+            model=model,
+            effort=effort,
+            system=scanned_app(project) + "\n\n" + SECOND_LOOK_PROMPT.format(untrusted=UNTRUSTED),
+            tools=READ_TOOLS + [CHECK_TOOL],
+            first_message="Reported problem:\n" + json.dumps(report, indent=1),
+            handle_tool=handle,
+            finished=lambda decision=decision: bool(decision),
+            max_turns=SECOND_LOOK_TURNS,
+            time_budget_s=SECOND_LOOK_SECONDS,
+            fallbacks=fallbacks,
+        )
+        result.stats.add(stats)
+        if decision.get("decision") == "reject":
+            result.second_look_rejected.append(
+                {
+                    "title": issue.title,
+                    "file": issue.file,
+                    "line": issue.line,
+                    "why": decision.get("reason", ""),
+                }
+            )
+            continue
+        if decision.get("decision") == "confirm":
+            issue.agent = {**(issue.agent or {}), "second_look": decision.get("reason", "")}
+        else:  # no answer (time, quota): keep it, but say it was not re-checked
+            issue.agent = {**(issue.agent or {}), "second_look": None}
+        kept.append(issue)
+    result.new_issues = kept
 
 
 def coverage_files(

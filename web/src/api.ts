@@ -154,6 +154,8 @@ export type AgentRun = {
   carried?: { when: string; why: string } | null;
   features_carried?: { when: string; why: string } | null;
   fixes_carried?: { when: string; why: string } | null;
+  reused?: { when: string; kept: number; judged_now: number } | null;
+  second_look_rejected?: { title: string; file: string | null; line: number | null; why: string }[];
   links_error?: string | null;
   fixes_rejected?: { title: string; why: string; history?: string[] }[];
   decisions_logged?: number;

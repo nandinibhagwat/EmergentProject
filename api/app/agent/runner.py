@@ -34,7 +34,14 @@ class ShipgateAgent:
         if callable(self.on_stage):
             self.on_stage(name)
 
-    def triage(self, repo: Repo, findings: list[Finding], routes: list[Route]) -> TriageResult:
+    def triage(
+        self,
+        repo: Repo,
+        findings: list[Finding],
+        routes: list[Route],
+        skip: set[int] | None = None,
+        investigate: bool = True,
+    ) -> TriageResult:
         self._stage("AI agent checking findings")
         return run_triage(
             self.client,
@@ -48,6 +55,8 @@ class ShipgateAgent:
             fallbacks=self.fallbacks,
             routes=routes,
             project=self.project,
+            skip=skip,
+            investigate=investigate,
         )
 
     def features(

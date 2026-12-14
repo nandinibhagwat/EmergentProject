@@ -1,6 +1,7 @@
 """Builds the full scan report: findings, features, grades, impact and priorities."""
 
 import hashlib
+import json
 import logging
 from dataclasses import asdict
 
@@ -315,10 +316,10 @@ def _engine(agent_out: dict) -> dict:
     return out
 
 
-def _carry_triage(result, findings: list[Finding], earlier: dict) -> bool:
-    """Fill a failed triage with the verdicts the agent gave the same commit before."""
+def _carry_triage(result, findings: list[Finding], earlier: dict, note: str | None = None) -> bool:
+    """Fill a triage with the verdicts the agent gave the same commit before."""
     rep, when = earlier["report"], earlier["when"]
-    note = f"(Kept from the AI agent's check of this same commit on {when}.) "
+    note = note or f"(Kept from the AI agent's check of this same commit on {when}.) "
     before = {
         f["fingerprint"]: f
         for f in rep.get("findings", [])
@@ -421,7 +422,33 @@ def _run_triage(agent, repo: Repo, static, graph, earlier: dict | None = None) -
     from app.agent.triage import apply_verdicts
     from app.analysis import deploy
 
-    result = agent.triage(repo, static.findings, static.routes)
+    version = triage_version()
+    reused = None
+    pre = _reusable_triage(static.findings, earlier, version)
+    if pre is not None:
+        # Same commit, same instructions: the earlier verdicts stand, so the grade does not
+        # move between two scans of identical code. Only findings the agent never judged
+        # (a rule changed since) are checked now; the code was already investigated.
+        result = agent.triage(
+            repo, static.findings, static.routes, skip=set(pre.verdicts), investigate=False
+        )
+        judged_now = len(result.verdicts)
+        result.verdicts = {**pre.verdicts, **result.verdicts}
+        result.new_issues = pre.new_issues + result.new_issues
+        result.checked += len(pre.verdicts)
+        before = earlier["report"].get("agent") or {}
+        result.to_review = before.get("files_to_review") or 0
+        result.reviewed = before.get("files_reviewed") or 0
+        result.second_look_rejected = before.get("second_look_rejected") or []
+        if not judged_now:
+            result.model = before.get("model") or result.model
+        reused = {
+            "when": earlier["when"],
+            "kept": len(pre.verdicts) + len(pre.new_issues),
+            "judged_now": judged_now,
+        }
+    else:
+        result = agent.triage(repo, static.findings, static.routes)
     carried = None
     if earlier and not result.verdicts and not result.new_issues and result.stats.error:
         if _carry_triage(result, static.findings, earlier):
@@ -436,7 +463,7 @@ def _run_triage(agent, repo: Repo, static, graph, earlier: dict | None = None) -
     verdicts = [v["verdict"] for v in result.verdicts.values()]
     out = {
         "model": result.model
-        if carried
+        if carried or (reused and not reused["judged_now"])
         else getattr(agent.client, "used_model", None) or result.model,
         "checked": result.checked,
         "checked_any": bool(result.verdicts or result.new_issues),
@@ -450,9 +477,40 @@ def _run_triage(agent, repo: Repo, static, graph, earlier: dict | None = None) -
         "stopped": result.stats.stopped,
         "error": result.stats.error,
         "carried": carried,
+        "reused": reused,
+        "triage_version": version,
+        "second_look_rejected": result.second_look_rejected,
     }
     _add_stats(out, result.stats)
     return out
+
+
+def triage_version() -> str:
+    """A hash of the triage instructions and tools, the second look's included: earlier
+    verdicts are reused only when they were given under the same instructions."""
+    from app.agent import triage
+
+    blob = (
+        triage.SYSTEM
+        + triage.SECOND_LOOK_PROMPT
+        + json.dumps([triage.TOOLS, triage.CHECK_TOOL], sort_keys=True, default=str)
+    )
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+def _reusable_triage(findings: list[Finding], earlier: dict | None, version: str):
+    """The verdicts an earlier scan of this commit gave under the same instructions."""
+    from app.agent.triage import TriageResult
+
+    if not earlier:
+        return None
+    before = earlier["report"].get("agent") or {}
+    if before.get("triage_version") != version or before.get("error"):
+        return None
+    pre = TriageResult(model=before.get("model") or "")
+    note = f"(Same verdict as the AI agent's check of this same commit on {earlier['when']}.) "
+    _carry_triage(pre, findings, earlier, note)
+    return pre
 
 
 def grading_for(static, live: LiveResult | None) -> dict:

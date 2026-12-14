@@ -90,6 +90,25 @@ function AgentSummary({ a }: { a: AgentRun }) {
         </p>
       ) : null}
       {a.fixes_error && <p className="callout small">The AI agent could not write fixes. Reason: {a.fixes_error}</p>}
+      {a.reused && (
+        <p className="callout small">
+          Same commit as the scan of {a.reused.when}: the AI agent's verdicts from then are kept, so identical code gets the same grade
+          {a.reused.judged_now ? <>; it checked {a.reused.judged_now} finding{a.reused.judged_now === 1 ? "" : "s"} it had not judged before.</> : "."}
+        </p>
+      )}
+      {(a.second_look_rejected?.length ?? 0) > 0 && (
+        <details>
+          <summary>A second AI check rejected {a.second_look_rejected!.length === 1 ? "one issue" : `${a.second_look_rejected!.length} issues`} the agent first reported</summary>
+          <ul className="dismissed">
+            {a.second_look_rejected!.map((d, i) => (
+              <li key={i}>
+                <b>{d.title}</b> <span className="muted small">{d.file}{d.line ? `:${d.line}` : ""}</span>
+                <p className="small">{d.why}</p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {(() => {
         const kept = ([["checking findings", a.carried], ["feature importance and links", a.features_carried], ["fixes", a.fixes_carried]] as const).filter(([, v]) => v);
         if (kept.length === 0) return null;

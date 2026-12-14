@@ -165,8 +165,8 @@ def run_scan(
 
 
 def _earlier_same_commit(actor: UUID, project_id, scan_id: UUID, sha: str | None) -> dict | None:
-    """The last finished scan of this commit whose AI agent ran: its verdicts stand in when
-    the agent cannot run now (daily quota, provider outage)."""
+    """The last finished scan of this commit whose AI agent ran: its verdicts are reused, so
+    identical code gets the same grade, and stand in when the agent cannot run now."""
     if not sha:
         return None
     with session_for(actor) as db:
@@ -182,11 +182,9 @@ def _earlier_same_commit(actor: UUID, project_id, scan_id: UUID, sha: str | None
             .limit(10)
         ).all()
     for report, finished in rows:
-        if (
-            report
-            and (report.get("agent") or {}).get("ran")
-            and not (report.get("agent") or {}).get("carried")
-        ):
+        agent = (report or {}).get("agent") or {}
+        # The scan where the agent did the work, not one that reused or kept its verdicts.
+        if agent.get("ran") and not agent.get("carried") and not agent.get("reused"):
             return {"report": report, "when": finished.strftime("%Y-%m-%d %H:%M UTC")}
     return None
 

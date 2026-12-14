@@ -241,6 +241,60 @@ def _auth_dependency(sig: str, defs: dict[str, list[str]], depth: int = 3) -> re
     return None
 
 
+JS_DEF = re.compile(
+    r"(?:\bfunction\s+(?P<f>[A-Za-z_$][\w$]*)\s*\("
+    r"|\b(?:const|let|var)\s+(?P<v>[A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?"
+    r"(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)"
+    r"|\bexports\.(?P<e>[A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\())"
+)
+# What a login middleware does when nobody is signed in.
+JS_REJECTS = re.compile(
+    r"status\(\s*40[13]\s*\)|sendStatus\(\s*40[13]\s*\)|statusCode\s*=\s*40[13]"
+    r"|\b(Unauthorized|Forbidden)Error\b"
+)
+
+
+def _js_defs(repo: Repo) -> dict[str, list[str]]:
+    """Every named JavaScript function, by name: about the next 60 lines of its body."""
+    defs: dict[str, list[str]] = {}
+    for _path, text in repo.iter(".js", ".ts", ".mjs", ".cjs"):
+        for m in JS_DEF.finditer(text):
+            name = m.group("f") or m.group("v") or m.group("e")
+            end = text.find("\n", m.start())
+            for _ in range(60):
+                nxt = text.find("\n", end + 1)
+                if nxt < 0:
+                    end = len(text)
+                    break
+                end = nxt
+            defs.setdefault(name, []).append(text[m.start() : end][:4000])
+    return defs
+
+
+def _js_middleware_auth(args: str, defs: dict[str, list[str]]) -> re.Match | None:
+    """A middleware passed to a route by name (`router.post('/x', auth, handler)`) whose
+    own code checks the login or turns away callers who are not signed in. The last bare
+    name is the handler, not middleware, unless an inline handler follows."""
+    parts = [p.strip() for p in args.lstrip(" ,").split(",")]
+    if parts:  # `handler);` closes the call
+        parts[-1] = re.sub(r"[)\s;]+$", "", parts[-1])
+    names = []
+    inline = False
+    for part in parts:
+        bare = re.fullmatch(r"[A-Za-z_$][\w$.]*", part)
+        if not bare:
+            inline = bool(re.search(r"=>|function|\{|\(", part))
+            break
+        names.append(part.split(".")[-1])
+    middleware = names if inline else names[:-1]
+    for name in middleware:
+        for body in defs.get(name, []):
+            hit = AUTH_WORDS.search(body) or JS_REJECTS.search(body)
+            if hit:
+                return re.match(re.escape(name), name)
+    return None
+
+
 def extract_routes(repo: Repo) -> list[Route]:
     routes: list[Route] = []
     is_next = any('"next"' in repo.files[p] for p in repo.find("package.json"))
@@ -254,11 +308,14 @@ def extract_routes(repo: Repo) -> list[Route]:
     )
     next_mw_auth = bool(AUTH_WORDS.search(next_mw))
 
+    js_defs = _js_defs(repo)
     for path, text in repo.iter(".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx"):
         # Express-style routers.
         global_auth = []  # (where, evidence, path prefix it covers)
         for u in EXPRESS_USE_AUTH.finditer(text):
-            if AUTH_WORDS.search(u.group(4)):
+            if AUTH_WORDS.search(u.group(4)) or _js_middleware_auth(
+                u.group(4).strip().rstrip(";").rstrip(")") + ", _", js_defs
+            ):
                 global_auth.append((u.start(), u.group(0)[:80], u.group("prefix") or ""))
         for m in EXPRESS_ROUTE.finditer(text):
             before = text[text.rfind("\n", 0, m.start()) + 1 : m.start()]
@@ -277,7 +334,12 @@ def extract_routes(repo: Repo) -> list[Route]:
                 ),
                 None,
             )
-            auth = AUTH_WORDS.search(args) or covering or AUTH_WORDS.search(region[:400])
+            auth = (
+                AUTH_WORDS.search(args)
+                or _js_middleware_auth(args, js_defs)
+                or covering
+                or AUTH_WORDS.search(region[:400])
+            )
             evidence = auth.group(0) if hasattr(auth, "group") else auth[1] if auth else None
             routes.append(
                 Route(

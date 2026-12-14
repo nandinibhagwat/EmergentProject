@@ -538,6 +538,9 @@ def test_same_commit_keeps_the_agents_earlier_results_when_it_cannot_run():
 
             return self._failed(FixResult())
 
+    # A scan from before the triage instructions changed: its verdicts are not reused
+    # while the agent runs, but they still stand in when it cannot.
+    first["agent"].pop("triage_version")
     earlier = {"report": first, "when": "2026-12-10 16:07 UTC"}
     again = build_report(repo, agent=Down(), earlier=earlier)
     a = again["agent"]
@@ -763,3 +766,178 @@ def test_scanning_its_own_style_of_code_gives_no_false_alarms():
     test = Finding("xss-innerhtml", "security", "high", "t", "d", "f", file="api/tests/test_x.py")
     live = Finding("xss-innerhtml", "security", "high", "t", "d", "f", file="web/src/a.js")
     assert security_score([demo, test]) == 100 and security_score([live]) < 100
+
+
+def _verdict_turns(ids, verdict):
+    """A scripted agent that reads the code, then gives every candidate the same verdict."""
+    from tests.test_agent import first_payload, response, tool_use
+
+    def turn1(req):
+        ids.clear()
+        ids.update({c["finding_id"]: c["rule"] for c in first_payload(req)["candidates"]})
+        return response(
+            [
+                tool_use("read_file", {"path": ".github/workflows/ci.yml"}, 1),
+                tool_use("read_file", {"path": "server.js"}, 2),
+            ]
+        )
+
+    def turn2(req):
+        return response(
+            [
+                tool_use(
+                    "record_verdict",
+                    {
+                        "finding_id": fid,
+                        "verdict": verdict,
+                        "severity": "info" if verdict == "dismiss" else "medium",
+                        "reason": f"{verdict} it.",
+                        "evidence": [{"file": "server.js", "line": 3}],
+                    },
+                    10 + n,
+                )
+                for n, fid in enumerate(ids)
+            ]
+        )
+
+    return [turn1, turn2]
+
+
+def test_same_commit_scanned_twice_gets_the_same_grade():
+    """CodeSync got A then D on one commit: the AI judged the same code differently on
+    the second run. A second scan of the same commit keeps the first scan's verdicts."""
+    from app.analysis.markdown import report_markdown
+    from app.analysis.report import build_report
+    from tests.test_agent import FILES, agent
+
+    repo = Repo.from_dict(FILES)
+    ids: dict = {}
+    first = build_report(repo, agent=agent(_verdict_turns(ids, "dismiss")))
+    assert first["agent"]["dismissed"] and first["agent"]["triage_version"]
+    assert not first["agent"]["reused"]
+
+    # The second run would confirm everything: left alone, the grade would drop.
+    fresh = build_report(Repo.from_dict(FILES), agent=agent(_verdict_turns({}, "confirm")))
+    assert fresh["scores"]["security"] < first["scores"]["security"]
+
+    second_agent = agent(_verdict_turns({}, "confirm"))
+    earlier = {"report": first, "when": "2026-12-14 09:00 UTC"}
+    again = build_report(Repo.from_dict(FILES), agent=second_agent, earlier=earlier)
+    a = again["agent"]
+    assert a["reused"] == {"when": "2026-12-14 09:00 UTC", "kept": len(ids), "judged_now": 0}
+    assert again["scores"] == first["scores"]
+    assert [d["rule_id"] for d in a["dismissed"]] == [
+        d["rule_id"] for d in first["agent"]["dismissed"]
+    ]
+    assert "Same verdict as the AI agent's check" in a["dismissed"][0]["reason"]
+    triage_calls = [r for r in second_agent.client.requests if "record_verdict" in str(r["tools"])]
+    assert not triage_calls  # nothing new to judge: the model is not asked again
+    assert "identical code gets the same grade" in report_markdown(again, "x", {})
+
+    # New instructions: the earlier verdicts are not reused.
+    first["agent"]["triage_version"] = "older"
+    redo = build_report(
+        Repo.from_dict(FILES), agent=agent(_verdict_turns({}, "confirm")), earlier=earlier
+    )
+    assert not redo["agent"]["reused"]
+    assert redo["scores"]["security"] == fresh["scores"]["security"]
+
+
+def test_second_look_rejects_an_issue_it_cannot_see_in_the_code():
+    from app.agent.triage import run_triage
+    from app.analysis.model import Route
+    from tests.test_agent import DONE, response, tool_use
+
+    code = "".join(f"line {n}\n" for n in range(1, 30))
+    repo = Repo.from_dict({"app/r.js": code, "app/s.js": code})
+
+    def issue(title, path, i):
+        args = {
+            "title": title,
+            "category": "security",
+            "severity": "high",
+            "detail": "d",
+            "fix": "f",
+            "evidence": [{"file": path, "line": 5}],
+        }
+        return tool_use("report_issue", args, i)
+
+    first = [
+        response(
+            [
+                tool_use("read_file", {"path": "app/r.js"}, 1),
+                tool_use("read_file", {"path": "app/s.js"}, 2),
+            ]
+        ),
+        response([issue("Open redirect", "app/r.js", 3), issue("Path traversal", "app/s.js", 4)]),
+    ]
+
+    def check(decision, path, i):
+        args = {
+            "decision": decision,
+            "reason": f"{decision}ed after reading {path}.",
+            "evidence": [{"file": path, "line": 4}],
+        }
+        return [
+            response([tool_use("read_file", {"path": path}, i)]),
+            response([tool_use("record_check", args, i + 1)]),
+        ]
+
+    second = check("reject", "app/r.js", 20) + check("confirm", "app/s.js", 30)
+
+    class Client:
+        """The reporting agent and the second reviewer, each with its own answers."""
+
+        def __init__(self):
+            self.beta = type("B", (), {"messages": type("M", (), {"create": self.create})()})()
+
+        def create(self, **kw):
+            queue = second if "second security reviewer" in str(kw["system"]) else first
+            return queue.pop(0) if queue else DONE
+
+    routes = [Route("GET", "/go", "app/r.js", 1, "express", False)]
+    result = run_triage(Client(), repo, [], routes=routes, fallbacks=False)
+    assert [i.title for i in result.new_issues] == ["Path traversal"]
+    assert result.new_issues[0].agent["second_look"] == "confirmed after reading app/s.js."
+    assert result.second_look_rejected == [
+        {
+            "title": "Open redirect",
+            "file": "app/r.js",
+            "line": 5,
+            "why": "rejected after reading app/r.js.",
+        }
+    ]
+
+
+def test_express_login_middleware_is_recognised_by_what_it_does():
+    """CodeSync's routes use a middleware called `auth`, defined in another file: the
+    rules flagged every room route as having no login check."""
+    middleware = (
+        "const jwt = require('jsonwebtoken');\n"
+        "function auth(req, res, next) {\n"
+        "  const token = req.headers.authorization?.split(' ')[1];\n"
+        "  if (!token) return res.status(401).json({ message: 'No token' });\n"
+        "  req.user = jwt.verify(token, process.env.JWT_SECRET_KEY);\n"
+        "  next();\n"
+        "}\n"
+        "module.exports = auth;\n"
+    )
+    logger = "function logRequest(req, res, next) {\n  console.log(req.url);\n  next();\n}\n"
+    rooms = (
+        "const router = require('express').Router();\n"
+        "const auth = require('../middleware/auth');\n"
+        "router.post('/create', auth, createRoom);\n"
+        "router.get('/:roomId', auth, async (req, res) => res.json({}));\n"
+        "router.get('/public/list', logRequest, listRooms);\n"
+        "module.exports = router;\n"
+    )
+    repo = Repo.from_dict(
+        {
+            "server/middleware/auth.js": middleware,
+            "server/middleware/log.js": logger,
+            "server/routes/room.route.js": rooms,
+        }
+    )
+    auth = {r.path: r.has_auth for r in extract_routes(repo)}
+    assert auth["/create"] and auth["/:roomId"]
+    assert not auth["/public/list"]  # a middleware that only logs is not a login check

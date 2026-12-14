@@ -93,6 +93,28 @@ def report_markdown(report: dict, project_name: str, scan_meta: dict) -> str:
             )
             if a.get(key)
         ]
+        if a.get("reused"):
+            r = a["reused"]
+            w("")
+            w(
+                f"**Same commit as the scan of {r['when']}:** the AI agent's verdicts from then "
+                "are kept, so identical code gets the same grade"
+                + (
+                    f"; it checked {plural(r['judged_now'], 'finding')} it had not judged before."
+                    if r.get("judged_now")
+                    else "."
+                )
+            )
+        rejected = a.get("second_look_rejected") or []
+        if rejected:
+            w("")
+            w(
+                f"A second AI check rejected {plural(len(rejected), 'issue')} the agent first "
+                "reported, so they do not count:"
+            )
+            for x in rejected[:20]:
+                where = f"{x.get('file')}:{x.get('line')}" if x.get("file") else ""
+                w(f"- {x['title']} {where}: {x.get('why', '')}".rstrip())
         if carried:
             first = carried[0][1]
             w("")
