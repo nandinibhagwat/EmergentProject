@@ -952,3 +952,108 @@ def test_express_login_middleware_is_recognised_by_what_it_does():
     assert auth["/create"] and auth["/:roomId"]
     assert not auth["/public/list"]  # a middleware that only logs is not a login check
     assert auth["/verified"] and not auth["/traced"]  # trace's body stops at its own brace
+
+
+def test_reliability_set_false_alarms_stay_fixed():
+    """False alarms the 15-repository reliability check found on well-built projects."""
+    from app.analysis.patterns import scan_patterns
+    from app.analysis.quality import analyse_quality
+    from app.analysis.secrets import scan_secrets
+
+    decorators = (
+        "import functools\n"
+        "def admins_only(f):\n"
+        "    @functools.wraps(f)\n"
+        "    def wrapper(*a, **k):\n"
+        "        if is_admin():\n"
+        "            return f(*a, **k)\n"
+        "        abort(403)\n"
+        "    return wrapper\n"
+    )
+    views = (
+        "from app.decorators import admins_only\n"
+        "@bp.route('/tokens', methods=['DELETE'])\n"
+        "@token_auth.login_required\n"
+        "def revoke():\n    return ''\n\n"
+        "@bp.route('/admin/plugins', methods=['GET', 'POST'])\n"
+        "@admins_only\n"
+        "def plugins():\n    return ''\n\n"
+        "@bp.route('/notes', methods=['POST'])\n"
+        "@limiter.limit('5/minute')\n"
+        "def notes():\n    return ''\n\n"
+        "@bp.route('/reset_password_request', methods=['POST'])\n"
+        "def reset():\n    return ''\n"
+    )
+    express = (
+        "const auth = {\n"
+        "  required: expressjwt({ secret: process.env.JWT_SECRET, algorithms: ['HS256'] }),\n"
+        "  optional: expressjwt({ secret: process.env.JWT_SECRET, credentialsRequired: false }),\n"
+        "};\n"
+        "router.put(\n  '/articles/:slug',\n  auth.required,\n  async (req, res) => {\n"
+        "    res.json({});\n  },\n);\n"
+        "router.post(\n  '/articles/:slug/favorite',\n  auth.optional,\n  async (req, res) => {\n"
+        "    res.json({});\n  },\n);\n"
+    )
+    repo = Repo.from_dict(
+        {"app/decorators.py": decorators, "app/views.py": views, "src/articles.ts": express}
+    )
+    auth = {(r.method, r.path): r.has_auth for r in extract_routes(repo)}
+    assert auth[("DELETE", "/tokens")] and auth[("POST", "/admin/plugins")]
+    assert not auth[("POST", "/notes")]  # a rate limit is not a login check
+    assert auth[("PUT", "/articles/:slug")]
+    assert not auth[("POST", "/articles/:slug/favorite")]  # optional login lets anyone in
+
+    files = {
+        # Python 3.14 (PEP 758): `except A, B:` without brackets parses
+        "app/deps.py": "try:\n    x = 1\nexcept ValueError, TypeError:\n    pass\n",
+        "app/cli.py": (
+            "import os, hashlib\n"
+            "os.system('pybabel extract -o messages.pot .')\n"
+            "os.system('pybabel init -l ' + lang)\n"
+            "key = hashlib.sha1(code.encode()).hexdigest()\n"
+            "pw = hashlib.md5(password.encode()).hexdigest()\n"
+            "SECRET_KEY = 'AAAAAAAAAAAAAAAAAAAA'\n"
+        ),
+        "web/Signup.tsx": "if (data.password === data.confirm_password) ok();\n"
+        "if (user.password === req.body.password) login();\n",
+        "web/static/bundle.js": "var a=1;" * 400 + "eval(x);\n",
+        ".env": "SECRET_KEY=changethis\nPOSTGRES_PASSWORD=changethis\nSMTP_PORT=1025\n",
+        "frontend/.env": "VITE_API_URL=http://localhost:8000\n",
+        "api/.env": "STRIPE_SECRET_KEY=sk_live_abc123def456\nNEXTAUTH_URL=https://x.dev\n",
+    }
+    repo = Repo.from_dict(files)
+    found = {(f.rule_id, f.file, f.line): f for f in scan_patterns(repo)}
+    rules = {(r, p, ln) for r, p, ln in found}
+    assert ("command-injection", "app/cli.py", 2) not in rules
+    assert ("command-injection", "app/cli.py", 3) in rules
+    assert ("weak-hash", "app/cli.py", 4) in rules and found[
+        ("weak-hash", "app/cli.py", 4)
+    ].severity == "low"
+    assert ("weak-password-hash", "app/cli.py", 5) in rules
+    assert not [k for k in rules if k[0] == "hardcoded-jwt-secret"]
+    assert ("plaintext-password-compare", "web/Signup.tsx", 1) not in rules
+    assert ("plaintext-password-compare", "web/Signup.tsx", 2) in rules
+    assert not [k for k in rules if k[1] == "web/static/bundle.js"]
+    assert not [f for f in analyse_quality(repo)[0] if f.rule_id == "py-syntax-error"]
+    env = {f.file: f for f in scan_secrets(repo) if f.rule_id.startswith("env-file")}
+    assert env[".env"].rule_id == "env-file-settings" and env[".env"].severity == "low"
+    assert env["frontend/.env"].rule_id == "env-file-settings"
+    assert (
+        env["api/.env"].rule_id == "env-file-committed"
+        and "STRIPE_SECRET_KEY" in env["api/.env"].detail
+    )
+    assert "NEXTAUTH_URL" not in env["api/.env"].detail
+
+
+def test_gate_ignores_issues_in_examples_and_tests():
+    from app.analysis.report import build_report, gate_verdict
+
+    shop = (
+        "const express = require('express');\nconst app = express();\n"
+        "app.post('/login', (req, res) => {\n"
+        "  if (user.password === req.body.password) res.json({});\n});\n"
+    )
+    report = build_report(Repo.from_dict({"examples/shop/server.js": shop, "README.md": "x"}))
+    assert report["scores"]["counts"]["critical"] >= 1
+    assert report["scores"]["shipped_counts"]["critical"] == 0
+    assert gate_verdict(report, {"baseline": True}, {})["verdict"] == "pass"

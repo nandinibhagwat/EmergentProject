@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 
 from app.analysis.model import Finding
+from app.analysis.quality import parse_python
 from app.analysis.repo import Repo, line_of
 
 JS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte")
@@ -85,7 +86,7 @@ RULES: list[Rule] = [
         "command-injection",
         JS + PY,
         _r(
-            r"""(child_process\.)?\b(exec|execSync)\s*\(\s*(`[^`]*\$\{|[^,)]*\+\s*req\.)|subprocess\.\w+\([^)]*shell\s*=\s*True|os\.system\("""
+            r"""(child_process\.)?\b(exec|execSync)\s*\(\s*(`[^`]*\$\{|[^,)]*\+\s*req\.)|subprocess\.\w+\([^)]*shell\s*=\s*True|os\.system\((?!\s*(?P<lit>['"])[^'"\n]*(?P=lit)\s*\))"""
         ),
         "high",
         "Shell command built from variables (command injection)",
@@ -302,6 +303,22 @@ RULES: list[Rule] = [
 QUOTED = re.compile(r"(['\"`])[^'\"`]{3,}\1")
 
 
+# A password compared with its confirmation field on a sign-up form is not a stored password.
+CONFIRM_FIELD = re.compile(
+    r"(?i)(confirm|repeat|retype|again|verify|password_?2|new_?pass|old_?pass|current_?pass)"
+)
+PASSWORD_WORD = re.compile(r"(?i)pass(word)?|pwd|passwd")
+# One character repeated: a test or placeholder value, not a secret ("AAAAAAAA").
+REPEATED = re.compile(r"""['"](.)\1{5,}['"]""")
+
+
+def _generated(text: str) -> bool:
+    """A minified or bundled file (built assets checked in): its code is not the app's
+    source, and the patterns misfire on it."""
+    lines = text.splitlines() or [""]
+    return max(map(len, lines)) > 2000 or len(text) / len(lines) > 250
+
+
 def _is_test(path: str) -> bool:
     p = path.lower()
     return any(s in p for s in ("test", "spec", "__mocks__", "fixtures", "e2e/"))
@@ -352,11 +369,44 @@ def _csrf_cookie(text: str, m: re.Match) -> bool:
     return bool(re.search(r"(?i)csrf|xsrf", text[max(0, m.start() - 300) : m.start()]))
 
 
+def _near_password(text: str, line: int) -> bool:
+    """Whether the hashed value is a password: the word is in the hash call's line, or in
+    the line that set the variable it hashes."""
+    lines = text.splitlines()
+    here = lines[line - 1]
+    if PASSWORD_WORD.search(here):
+        return True
+    arg = re.search(r"(?:md5|sha1|createHash\([^)]*\)\.update)\(\s*([A-Za-z_]\w*)", here)
+    if arg:
+        assign = re.compile(rf"\b{re.escape(arg.group(1))}\s*=[^=]")
+        for ln in reversed(lines[max(0, line - 30) : line - 1]):
+            if assign.search(ln):
+                return bool(PASSWORD_WORD.search(ln.split("=", 1)[1]))
+    return False
+
+
+def _weak_hash(path: str, line: int, full_line: str) -> Finding:
+    return Finding(
+        "weak-hash",
+        "security",
+        "low",
+        "MD5 or SHA-1 used (not for a password)",
+        "Fine for checksums, cache keys and ids; not for passwords or signatures, where "
+        "collisions and fast cracking matter.",
+        "If this hash protects anything (a signature, a token), use SHA-256 or HMAC-SHA-256.",
+        file=path,
+        line=line,
+        evidence=full_line.strip()[:160],
+        cwe="CWE-328",
+        confidence=0.5,
+    )
+
+
 def scan_patterns(repo: Repo) -> list[Finding]:
     findings: list[Finding] = []
     for path, text in repo.files.items():
         lower = path.lower()
-        if _is_test(lower):
+        if _is_test(lower) or (lower.endswith(JS) and _generated(text)):
             continue
         for rule in RULES:
             if not lower.endswith(rule.langs):
@@ -369,6 +419,13 @@ def scan_patterns(repo: Repo) -> list[Finding]:
                 if REGEX_SOURCE.search(full_line):
                     continue  # the text of a search pattern (a linter's own rules), not code
                 if rule.id == "insecure-cookie" and _csrf_cookie(text, m):
+                    continue
+                if rule.id == "plaintext-password-compare" and CONFIRM_FIELD.search(m.group(0)):
+                    continue
+                if "secret" in rule.id and REPEATED.search(m.group(0)):
+                    continue
+                if rule.id == "weak-password-hash" and not _near_password(text, line):
+                    findings.append(_weak_hash(path, line, full_line))
                     continue
                 evidence = full_line.strip()[:160]
                 if "secret" in rule.id:
@@ -567,7 +624,7 @@ def _py_flows(path: str, text: str) -> list[Finding]:
 
     out = _signing_key_findings(path, text)
     try:
-        tree = ast.parse(text)
+        tree = parse_python(text)
     except SyntaxError:
         return out
     for fn in ast.walk(tree):

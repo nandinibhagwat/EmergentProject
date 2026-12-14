@@ -8,6 +8,7 @@ heuristic: each finding carries a confidence and the evidence it relied on.
 import re
 
 from app.analysis.model import Finding, Route
+from app.analysis.quality import parse_python
 from app.analysis.repo import Repo, line_of
 
 AUTH_WORDS = re.compile(
@@ -17,12 +18,13 @@ AUTH_WORDS = re.compile(
     r"get_?current_?(active_?)?user|current_?user|getServerSession|getToken|"
     r"auth\(\)|currentUser\(\)|clerkMiddleware|withAuth|supabase\.auth\.getUser|getUser\(|"
     r"jwt\.verify|verifyIdToken|requireUser|requireSession|session\.user|req\.user|request\.user|"
-    r"HTTPBearer|OAuth2PasswordBearer|Security\()"
+    r"HTTPBearer|OAuth2PasswordBearer|Security\(|expressjwt|expressJwt|express-jwt)"
 )
 PUBLIC_PATH = re.compile(
     r"(?i)(^|/)(login|log-in|signin|sign-in|signup|sign-up|register|logout|auth|oauth|callback|"
     r"health|healthz|ready|status|ping|robots\.txt|sitemap|public|webhooks?|forgot|reset|verify|"
-    r"csrf|contact|newsletter|subscribe|docs|openapi|favicon)(\b|/|$)"
+    r"csrf|contact|newsletter|subscribe|docs|openapi|favicon|password-recovery|recover|"
+    r"confirm|activate|unsubscribe)(?=$|[/_\-.{<:?])"
 )
 SENSITIVE_PATH = re.compile(
     r"(?i)(admin|users?|accounts?|orders?|payments?|invoices?|billing|customers?|export|internal|"
@@ -130,7 +132,7 @@ def python_route_prefixes(repo: Repo) -> dict[tuple[str, str], str]:
             if "register_blueprint" not in text:
                 continue
         try:
-            tree = ast.parse(text)
+            tree = parse_python(text)
         except SyntaxError:
             continue
         names: dict[str, tuple[str, str]] = {}  # local name -> (file, variable) or (file, "")
@@ -241,12 +243,52 @@ def _auth_dependency(sig: str, defs: dict[str, list[str]], depth: int = 3) -> re
     return None
 
 
+DECORATOR_NAME = re.compile(r"^\s*@((?:\w+\.)*\w+)", re.MULTILINE)
+
+
+def _decorator_stack(text: str, pos: int) -> str:
+    """The decorator lines around the one at `pos`, up to the function they decorate."""
+    start = text.rfind("\n", 0, pos) + 1
+    while start > 0:
+        prev = text.rfind("\n", 0, start - 1) + 1
+        if not text[prev:start].lstrip().startswith("@"):
+            break
+        start = prev
+    end = re.search(r"^\s*(async\s+)?def\s", text[pos:], re.MULTILINE)
+    return text[start : pos + (end.start() if end else 400)]
+
+
+def _decorator_auth(stack: str, defs: dict[str, list[str]]) -> re.Match | None:
+    """A decorator in the stack that checks the login: by its library name
+    (`@login_required`, `@token_auth.login_required`, `@jwt_required()`), or because its
+    own code turns away callers who are not signed in (`abort(403)`)."""
+    for d in DECORATOR_NAME.finditer(stack):
+        name = d.group(1)
+        if PY_DECORATOR.match(stack, d.start(1) - 1):
+            continue  # the route decorator itself
+        hit = AUTH_WORDS.search(name)
+        if hit:
+            return hit
+        for body in defs.get(name.split(".")[-1], []):
+            if AUTH_WORDS.search(body) or REJECTS_ANON.search(body):
+                return d
+            if any(r.group(1) in defs["#rejects"] for r in RAISES.finditer(body)):
+                return d
+    return None
+
+
 JS_DEF = re.compile(
     r"(?:\bfunction\s+(?P<f>[A-Za-z_$][\w$]*)\s*\("
     r"|\b(?:const|let|var)\s+(?P<v>[A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?"
     r"(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)"
-    r"|\bexports\.(?P<e>[A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\())"
+    r"|\bexports\.(?P<e>[A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\()"
+    # a property of an exported object: `const auth = { required: jwt({...}) }`
+    r"|^\s+(?P<p>[A-Za-z_$][\w$]*)\s*:\s*(?:async\s*)?"
+    r"(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|[A-Za-z_$][\w$.]*\(\s*\{))",
+    re.MULTILINE,
 )
+# A login middleware that lets anonymous callers through is not a login check.
+JS_OPTIONAL_AUTH = re.compile(r"credentialsRequired\s*:\s*false")
 # What a login middleware does when nobody is signed in.
 JS_REJECTS = re.compile(
     r"status\(\s*40[13]\s*\)|sendStatus\(\s*40[13]\s*\)|statusCode\s*=\s*40[13]"
@@ -262,9 +304,10 @@ def _js_defs(repo: Repo) -> dict[str, list[str]]:
     for _path, text in repo.iter(".js", ".ts", ".mjs", ".cjs"):
         starts = list(JS_DEF.finditer(text))
         for n, m in enumerate(starts):
-            name = m.group("f") or m.group("v") or m.group("e")
+            name = m.group("f") or m.group("v") or m.group("e") or m.group("p")
             stop = starts[n + 1].start() if n + 1 < len(starts) else len(text)
-            defs.setdefault(name, []).append(_js_body(text, m.end(), stop, m.start())[:4000])
+            after = m.end() - 1 if text[m.end() - 1] == "{" else m.end()  # `jwt({` opens it
+            defs.setdefault(name, []).append(_js_body(text, after, stop, m.start())[:4000])
     return defs
 
 
@@ -307,6 +350,8 @@ def _js_middleware_auth(args: str, defs: dict[str, list[str]]) -> re.Match | Non
     middleware = names if inline else names[:-1]
     for name in middleware:
         for body in defs.get(name, []):
+            if JS_OPTIONAL_AUTH.search(body):
+                continue
             hit = AUTH_WORDS.search(body) or JS_REJECTS.search(body)
             if hit:
                 return re.match(re.escape(name), name)
@@ -340,6 +385,10 @@ def extract_routes(repo: Repo) -> list[Route]:
             if re.search(r"""["'`]|//|^\s*\*""", before):
                 continue  # sample code inside a string or a comment, not a route
             args = m.group("args")
+            if args.strip() in ("", ","):  # one argument per line: read on to the handler
+                rest = text[m.end("args") : m.end("args") + 600]
+                handler = re.search(r"=>|\bfunction\b", rest)
+                args = " ".join((rest[: handler.end()] if handler else rest[:300]).split())
             region = _region(text, m.start(), EXPRESS_ROUTE)
             later_use = EXPRESS_USE_AUTH.search(region, 1)
             if later_use:  # middleware set up after this route does not protect it
@@ -434,11 +483,9 @@ def extract_routes(repo: Repo) -> list[Route]:
                 or router_auth
                 or _auth_dependency(sig, defs)
             )
-            # Flask: @login_required usually sits right above or below the route decorator.
-            around = text[max(0, m.start() - 120) : m.end() + 200]
-            auth = auth or re.search(
-                r"@(login_required|jwt_required|auth_required|requires_auth)\w*", around
-            )
+            # Flask: @login_required, @token_auth.login_required or the app's own
+            # @admins_only sit in the same decorator stack as the route.
+            auth = auth or _decorator_auth(_decorator_stack(text, m.start()), defs)
             meths = [m.group("m").upper()]
             if meths[0] in ("ROUTE", "API_ROUTE"):
                 listed = re.search(r"methods\s*=\s*[\[(]([^\])]+)[\])]", m.group("rest"))

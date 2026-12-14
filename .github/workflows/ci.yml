@@ -50,6 +50,12 @@ jobs:
       - run: pytest
       - name: Engine benchmark (precision, recall, impact and grade checks)
         run: python ../examples/evaluate.py
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/shipgate-reliability
+          key: reliability-${{ hashFiles('examples/reliability/repos.json') }}
+      - name: Reliability check (15 real repositories, 3 scans each, grades must not move)
+        run: python ../examples/reliability/run.py --runs 3
       - name: Dependency vulnerabilities
         run: pip-audit -r requirements.txt
 

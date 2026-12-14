@@ -9,6 +9,7 @@ import httpx
 
 from app.analysis import explain, grading
 from app.analysis.features import assign_findings, build_feature_graph, feature_key_for_path
+from app.analysis.grading import NOT_SHIPPED
 from app.analysis.impact import predict_impact
 from app.analysis.importance import feature_importance, prioritise
 from app.analysis.live import LiveResult
@@ -543,7 +544,12 @@ def compare(previous: dict | None, current: dict) -> dict:
         "baseline": False,
         "new": sorted(new, key=sev, reverse=True)[:100],
         "fixed": sorted(fixed, key=sev, reverse=True)[:100],
-        "new_counts": {s: sum(1 for f in new if f["severity"] == s) for s in SEVERITY_ORDER},
+        "new_counts": {
+            s: sum(
+                1 for f in new if f["severity"] == s and not NOT_SHIPPED.search(f.get("file") or "")
+            )
+            for s in SEVERITY_ORDER
+        },
         "fixed_count": len(fixed),
         "feature_regressions": regressions,
         "feature_improvements": improved,
@@ -556,14 +562,16 @@ def compare(previous: dict | None, current: dict) -> dict:
 def gate_verdict(report: dict, diff: dict, policy: dict) -> dict:
     """Pass or block a deploy according to the project's gate policy."""
     reasons = []
-    counts = report["scores"]["counts"]
+    counts = report["scores"].get("shipped_counts") or report["scores"]["counts"]
     if policy.get("block_on_critical", True) and counts.get("critical", 0):
         reasons.append(plural(counts["critical"], "critical issue"))
     if policy.get("block_on_secret", True):
         secrets = [
             f
             for f in report["findings"]
-            if f.get("group") == "Secrets" and f["severity"] in ("critical", "high")
+            if f.get("group") == "Secrets"
+            and f["severity"] in ("critical", "high")
+            and not NOT_SHIPPED.search(f.get("file") or "")
         ]
         if secrets:
             reasons.append(

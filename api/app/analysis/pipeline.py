@@ -68,6 +68,8 @@ def grade(result: StaticResult, smoke_pass_rate: float | None = None) -> dict:
     dep = grading.deploy_score(result.checks)
     total = grading.overall(sec, qual, dep)
     counts = {s: sum(1 for f in result.findings if f.severity == s) for s in SEVERITY_ORDER}
+    shipped = [f for f in result.findings if grading.ships(f)]
+    shipped_counts = {s: sum(1 for f in shipped if f.severity == s) for s in SEVERITY_ORDER}
     return {
         "overall": total,
         "grade": grading.letter(total),
@@ -79,4 +81,6 @@ def grade(result: StaticResult, smoke_pass_rate: float | None = None) -> dict:
         "deploy": dep,
         "deploy_grade": grading.letter(dep),
         "counts": counts,
+        # what the deploy gate counts: tests, examples and docs do not ship
+        "shipped_counts": shipped_counts,
     }

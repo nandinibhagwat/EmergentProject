@@ -228,6 +228,48 @@ def heuristic_score(name: str, value: str, context: str) -> float:
     return min(score, 0.99)
 
 
+ENV_SECRET_NAME = re.compile(
+    r"(?i)(secret|token|passw|pwd|private|api_?key|access_?key|credential|auth|dsn|"
+    r"database_url|db_url|conn(ection)?_?str)"
+)
+
+
+# A whole env value that only stands in for a secret: the app cannot run with it as is.
+ENV_PLACEHOLDER = re.compile(
+    r"(?i)change[_-]?(this|me)|placeholder|dummy|redacted|your[_-]?[\w-]*|x{3,}|\*+|<[^>]*>"
+    r"|\.\.\.|todo|tbd|none|null|true|false"
+)
+# Settings that name where or which, not a secret (NEXTAUTH_URL, AUTH0_DOMAIN).
+ENV_SETTING_SUFFIX = re.compile(
+    r"(?i)_(url|uri|domain|host|port|id|issuer|audience|region|enabled)$"
+)
+DB_URL_NAME = re.compile(r"(?i)(database|db)_?(url|uri)$")
+
+
+def _env_values(text: str) -> tuple[list[str], bool]:
+    """The keys of an env file that hold a real-looking secret, and whether it holds any
+    value at all. Public (browser) keys and placeholders are not secrets."""
+    secret_keys, has_values = [], False
+    for ln in text.splitlines():
+        if "=" not in ln or ln.lstrip().startswith("#"):
+            continue
+        key, value = ln.split("=", 1)
+        key = key.replace("export ", "").strip()
+        value = value.strip().strip("'\"")
+        if not value:
+            continue
+        has_values = True
+        if (
+            ENV_SECRET_NAME.search(key)
+            and (DB_URL_NAME.search(key) or not ENV_SETTING_SUFFIX.search(key))
+            and not PUBLIC_ENV_PREFIX.match(key)
+            and not ENV_PLACEHOLDER.fullmatch(value)
+            and "${" not in value  # filled in from another variable
+        ):
+            secret_keys.append(key)
+    return secret_keys, has_values
+
+
 def scan_secrets(repo: Repo, scorer: SecretScorer = heuristic_score) -> list[Finding]:
     findings: list[Finding] = []
     seen: set[tuple[str, str]] = set()
@@ -242,22 +284,35 @@ def scan_secrets(repo: Repo, scorer: SecretScorer = heuristic_score) -> list[Fin
         name = path.rsplit("/", 1)[-1]
         is_env = name.startswith(".env")
         if is_env and not name.endswith((".example", ".sample", ".template")):
-            if any(
-                "=" in ln and ln.split("=", 1)[1].strip().strip("'\"")
-                for ln in text.splitlines()
-                if ln.strip() and not ln.lstrip().startswith("#")
-            ):
+            secret_keys, has_values = _env_values(text)
+            if secret_keys:
                 findings.append(
                     Finding(
                         "env-file-committed",
                         "security",
                         "high",
-                        "Environment file committed to the repository",
-                        f"{path} contains configuration values. Anyone with access to the code can read them.",
+                        "Environment file with secrets committed to the repository",
+                        f"{path} holds values for {', '.join(secret_keys[:5])}. Anyone with "
+                        "access to the code can read them.",
                         "Delete the file from git, add .env* to .gitignore, rotate every value it held, "
                         "and keep a .env.example with empty values instead.",
                         file=path,
                         cwe="CWE-538",
+                    )
+                )
+            elif has_values:
+                findings.append(
+                    Finding(
+                        "env-file-settings",
+                        "security",
+                        "low",
+                        "Environment file committed (settings and placeholders only)",
+                        f"{path} holds no real secrets, only settings and placeholder values. "
+                        "A real secret added to it later would be committed too.",
+                        "Rename it to .env.example and add .env to .gitignore.",
+                        file=path,
+                        cwe="CWE-538",
+                        confidence=0.5,
                     )
                 )
 

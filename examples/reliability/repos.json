@@ -1,0 +1,230 @@
+{
+ "about": "Real repositories pinned to a commit. 'human' is the verdict after reading the serious findings by hand; 'rules' is what the rules alone give today, kept as a guard so a change cannot move a grade unnoticed.",
+ "repos": [
+  {
+   "name": "codesync",
+   "kind": "good",
+   "repo": "nandinibhagwat/CodeSync",
+   "sha": "d7a4b21932de631ac7a3cb4d9d3c9ba7bf98f837",
+   "human": "pass",
+   "why": "Login middleware on every room route; two medium room-by-ID checks are for the AI.",
+   "rules": {
+    "verdict": "pass",
+    "overall": [
+     90,
+     96
+    ]
+   }
+  },
+  {
+   "name": "sitepulse",
+   "kind": "good",
+   "repo": "nandinibhagwat/SitePulse",
+   "sha": "bbc33ab1ba480e7f4903c2e59345c7e8aa2e509c",
+   "human": "pass",
+   "why": "No exploitable issue found by hand.",
+   "rules": {
+    "verdict": "pass",
+    "overall": [
+     89,
+     95
+    ]
+   }
+  },
+  {
+   "name": "shipgate",
+   "kind": "good",
+   "repo": "nandinibhagwat/EmergentProject",
+   "sha": "2cc08ee85be5937369545d5121d92eb3b3455fad",
+   "human": "pass",
+   "why": "Row-level security protects the rows the medium route findings point at.",
+   "rules": {
+    "verdict": "pass",
+    "overall": [
+     69,
+     75
+    ]
+   }
+  },
+  {
+   "name": "fastapi-template",
+   "kind": "good",
+   "repo": "fastapi/full-stack-fastapi-template",
+   "sha": "a79cf1cd4c4b3884b24a9361844726736ae423fb",
+   "human": "pass",
+   "why": "Official template; .env holds only placeholders; password recovery is public by design.",
+   "rules": {
+    "verdict": "pass",
+    "overall": [
+     78,
+     84
+    ]
+   }
+  },
+  {
+   "name": "healthchecks",
+   "kind": "good",
+   "repo": "healthchecks/healthchecks",
+   "sha": "adabf9194e3964999ec936c04c5f456e57bb3500",
+   "human": "pass",
+   "why": "Mature product; SHA-1 is used for rate-limit keys and ids, not passwords.",
+   "rules": {
+    "verdict": "pass",
+    "overall": [
+     80,
+     86
+    ]
+   }
+  },
+  {
+   "name": "ctfd",
+   "kind": "good",
+   "repo": "CTFd/CTFd",
+   "sha": "3fdae5fe59ac33fb07777ec04253731905501091",
+   "human": "pass",
+   "why": "Mature, audited product. Rules alone block it: eval in admin pages, the one-time /setup page and an allow-listed plugin path need the AI's judgement.",
+   "rules": {
+    "verdict": "block",
+    "overall": [
+     17,
+     23
+    ]
+   }
+  },
+  {
+   "name": "vercel-commerce",
+   "kind": "good",
+   "repo": "vercel/commerce",
+   "sha": "f7521d57d29f0eb3d23c1399cf9bb299d61fcd21",
+   "human": "pass",
+   "why": "/api/revalidate checks a secret in the handler.",
+   "rules": {
+    "verdict": "pass",
+    "overall": [
+     78,
+     84
+    ]
+   }
+  },
+  {
+   "name": "microblog",
+   "kind": "good",
+   "repo": "miguelgrinberg/microblog",
+   "sha": "a975ef64864354867c88e0ed3a17ba7d17dca752",
+   "human": "pass",
+   "why": "The CLI translation command passes its own argument to a shell; not reachable from the web.",
+   "rules": {
+    "verdict": "pass",
+    "overall": [
+     70,
+     76
+    ]
+   }
+  },
+  {
+   "name": "realworld-express",
+   "kind": "flawed",
+   "repo": "gothinkster/node-express-realworld-example-app",
+   "sha": "30b68e1e881462b2f4164ea09ab4c4f5699c7b0b",
+   "human": "block",
+   "why": "Real issue: the JWT secret falls back to 'superSecret' when the variable is unset.",
+   "rules": {
+    "verdict": "block",
+    "overall": [
+     17,
+     23
+    ]
+   }
+  },
+  {
+   "name": "hackathon-starter",
+   "kind": "flawed",
+   "repo": "sahat/hackathon-starter",
+   "sha": "c2db5739b8abbbc6d09709c593bc1fc1a7e4eb3b",
+   "human": "block",
+   "why": "Real issue: demo endpoints send SMS, take payments and accept uploads without a login.",
+   "rules": {
+    "verdict": "block",
+    "overall": [
+     17,
+     23
+    ]
+   }
+  },
+  {
+   "name": "nodegoat",
+   "kind": "unsafe",
+   "repo": "OWASP/NodeGoat",
+   "sha": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8",
+   "human": "block",
+   "why": "Unsafe on purpose.",
+   "rules": {
+    "verdict": "block",
+    "overall": [
+     17,
+     23
+    ]
+   }
+  },
+  {
+   "name": "dvna",
+   "kind": "unsafe",
+   "repo": "appsecco/dvna",
+   "sha": "9ba473add536f66ac9007966acb2a775dd31277a",
+   "human": "block",
+   "why": "Unsafe on purpose.",
+   "rules": {
+    "verdict": "block",
+    "overall": [
+     17,
+     23
+    ]
+   }
+  },
+  {
+   "name": "pygoat",
+   "kind": "unsafe",
+   "repo": "adeyosemanputra/pygoat",
+   "sha": "2aa4cc14f251e4a780e94e200aed6b36a5b15c21",
+   "human": "block",
+   "why": "Unsafe on purpose.",
+   "rules": {
+    "verdict": "block",
+    "overall": [
+     17,
+     23
+    ]
+   }
+  },
+  {
+   "name": "dsvw",
+   "kind": "unsafe",
+   "repo": "stamparm/DSVW",
+   "sha": "9ca3c9acf3defa0a6148d40e5f5cebeb5dcbb908",
+   "human": "block",
+   "why": "Unsafe on purpose.",
+   "rules": {
+    "verdict": "block",
+    "overall": [
+     59,
+     65
+    ]
+   }
+  },
+  {
+   "name": "vulnerable-flask",
+   "kind": "unsafe",
+   "repo": "we45/Vulnerable-Flask-App",
+   "sha": "b6a4f97afd466e83e1f60781494252dec1c37039",
+   "human": "block",
+   "why": "Unsafe on purpose.",
+   "rules": {
+    "verdict": "block",
+    "overall": [
+     17,
+     23
+    ]
+   }
+  }
+ ]
+}

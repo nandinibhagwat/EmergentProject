@@ -124,10 +124,25 @@ def _py_function_complexity(func: ast.AST) -> int:
     return c
 
 
+# Python 3.14 (PEP 758) allows `except A, B:` without brackets; older parsers do not.
+BARE_EXCEPT_TUPLE = re.compile(r"^(\s*except\*?\s+)(\w[\w.]*(?:\s*,\s*\w[\w.]*)+)(\s*:)", re.M)
+
+
+def parse_python(text: str) -> ast.Module:
+    """Parse with this interpreter, accepting newer syntax it does not know yet."""
+    try:
+        return ast.parse(text)
+    except SyntaxError:
+        newer = BARE_EXCEPT_TUPLE.sub(r"\1(\2)\3", text)
+        if newer == text:
+            raise
+        return ast.parse(newer)
+
+
 def _py_complexity(text: str) -> list[tuple[str, int, int]]:
     """(function name, line, cyclomatic complexity) for each Python function."""
     try:
-        tree = ast.parse(text)
+        tree = parse_python(text)
     except (SyntaxError, ValueError):
         return []
     return [
@@ -151,7 +166,7 @@ def analyse_quality(repo: Repo) -> tuple[list[Finding], dict]:
     for path, text in code_files:
         if path.endswith(".py"):
             try:
-                ast.parse(text)
+                parse_python(text)
             except SyntaxError as e:
                 py_syntax_errors.append((path, e.lineno or 1))
             complex_funcs += [
