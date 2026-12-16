@@ -9,7 +9,7 @@ COPY web/ ./
 RUN npm run build
 
 # ---- runtime: API + built web app ----
-FROM python:3.13-slim AS runtime
+FROM python:3.15-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
