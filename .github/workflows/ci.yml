@@ -50,7 +50,7 @@ jobs:
       - run: pytest
       - name: Engine benchmark (precision, recall, impact and grade checks)
         run: python ../examples/evaluate.py
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/shipgate-reliability
           key: reliability-${{ hashFiles('examples/reliability/repos.json') }}
